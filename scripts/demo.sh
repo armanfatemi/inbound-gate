@@ -49,6 +49,8 @@ done
 echo "Building the gate and the example agent..."
 make -s build
 go build -o "$demo/agent" ./examples/consumers/go
+fresh=1
+[ -f "$demo/gate.db" ] && fresh=0
 cp examples/ui-demo/gate.yaml "$demo/gate.yaml"
 
 (cd "$demo" && ADDR=127.0.0.1:3000 exec ./agent >agent.log 2>&1) & pids+=($!)
@@ -82,17 +84,20 @@ reject() { # a request with a wrong signature
     --data-binary @"$issues/issue-from-outsider.json" || true
 }
 
-echo "Sending sample events..."
-send github issues "$issues/issue-from-maintainer.json"       # delivered (maintainers)
-send github issues "$issues/issue-from-outsider.json"         # delivered (outside-issues)
-send github issues "$issues/issue-from-outsider.json"         # duplicate: same body again
-send github issues "$issues/issue-hidden-comment.json"        # held (hidden-content)
-send github issue_comment "$payloads/comment-from-contributor.json" # delivered
-send github pull_request "$payloads/pr-from-outsider.json"    # held (hidden Markdown)
-send github issues "$payloads/issue-invisible-text.json"      # held (invisible text, role tokens)
-send github ping "$payloads/ping.json"                        # dropped (ignore-pings)
-send helpdesk "" "$payloads/ticket.json"                      # retried, then held: nothing listens
-reject                                                        # rejected: bad signature
+# The first batch shows one of each outcome. A reused DEMO_DIR already has it.
+if [ "$fresh" = 1 ]; then
+  echo "Sending sample events..."
+  send github issues "$issues/issue-from-maintainer.json"       # delivered (maintainers)
+  send github issues "$issues/issue-from-outsider.json"         # delivered (outside-issues)
+  send github issues "$issues/issue-from-outsider.json"         # duplicate: same body again
+  send github issues "$issues/issue-hidden-comment.json"        # held (hidden-content)
+  send github issue_comment "$payloads/comment-from-contributor.json" # delivered
+  send github pull_request "$payloads/pr-from-outsider.json"    # held (hidden Markdown)
+  send github issues "$payloads/issue-invisible-text.json"      # held (invisible text, role tokens)
+  send github ping "$payloads/ping.json"                        # dropped (ignore-pings)
+  send helpdesk "" "$payloads/ticket.json"                      # retried, then held: nothing listens
+  reject                                                        # rejected: bad signature
+fi
 
 cat <<EOF
 
@@ -117,18 +122,19 @@ if [ "${DEMO_TRAFFIC:-1}" = "0" ]; then
 fi
 
 # A trickle of new events every few seconds, so the UI updates live.
-n=100
+n=$(( $(date +%s) % 100000 ))  # new numbers on every run, so nothing repeats
 kinds=(
   "github issues $issues/issue-from-outsider.json"
+  "github issues $issues/issue-from-outsider.json"
+  "github issues $issues/issue-from-maintainer.json"
   "github issues $issues/issue-from-maintainer.json"
   "github issue_comment $payloads/comment-from-contributor.json"
-  "github issues $issues/issue-from-outsider.json"
+  "github issue_comment $payloads/comment-from-contributor.json"
+  "github issue_comment $payloads/comment-from-contributor.json"
   "github issues $issues/issue-hidden-comment.json"
   "github pull_request $payloads/pr-from-outsider.json"
-  "github issue_comment $payloads/comment-from-contributor.json"
-  "github ping $payloads/ping.json"
   "github issues $payloads/issue-invisible-text.json"
-  "github issues $issues/issue-from-maintainer.json"
+  "github ping $payloads/ping.json"
   "helpdesk - $payloads/ticket.json"
   "reject"
 )

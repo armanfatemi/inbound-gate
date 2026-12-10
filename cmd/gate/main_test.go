@@ -487,7 +487,7 @@ func TestServeWithUI(t *testing.T) {
 	}
 
 	// Turning the UI off deletes the history at the next start.
-	_ = os.WriteFile(path, []byte(strings.Replace(b, "enabled: true", "enabled: false", 1)), 0o600)
+	_ = os.WriteFile(path, []byte(strings.Replace(b, "\nui:\n  enabled: true", "\nui:\n  enabled: false", 1)), 0o600)
 	_, admin2, stop2, _ := startServe(t, path)
 	stop2()
 	_ = admin2

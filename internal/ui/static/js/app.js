@@ -180,6 +180,13 @@ document.addEventListener("keydown", (e) => {
     if (s) { s.focus(); e.preventDefault(); }
     return;
   }
+  // j or k from anywhere on the page starts on the first table row; inside
+  // a table, the table handles them.
+  if ((e.key === "j" || e.key === "k") && !(t.closest && t.closest("table.data")) && !(pendingG && Date.now() - pendingG < 1200)) {
+    const row = mainEl && mainEl.querySelector("table.data tbody tr[tabindex]");
+    if (row) { row.focus(); e.preventDefault(); }
+    return;
+  }
   if (e.key === "g") { pendingG = Date.now(); return; }
   if (pendingG && Date.now() - pendingG < 1200) {
     pendingG = 0;
