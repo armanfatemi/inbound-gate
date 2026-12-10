@@ -1,0 +1,22 @@
+# Build output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Local state
+*.db
+*.db-shm
+*.db-wal
+/gate.yaml
+.env
+
+# Research material that produced ROADMAP.md (kept locally, not part of the project)
+/research_notes/
+/reports/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/

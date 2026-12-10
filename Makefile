@@ -1,0 +1,47 @@
+GO        ?= go
+BIN       ?= bin/gate
+VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS   := -s -w -X github.com/armanfatemi/inbound-gate/internal/version.Version=$(VERSION)
+FUZZTIME  ?= 20s
+
+.PHONY: all build test race cover fuzz vet lint fmt tidy docker clean
+
+all: vet test build
+
+build:
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/gate
+
+test:
+	$(GO) test ./...
+
+race:
+	$(GO) test -race ./...
+
+cover:
+	$(GO) test -coverprofile=coverage.out ./internal/... ./envelope/...
+	$(GO) tool cover -func=coverage.out | tail -1
+
+# Runs every fuzz target for FUZZTIME each.
+fuzz:
+	@for target in $$($(GO) test -list '^Fuzz' ./internal/sanitize/ | grep '^Fuzz'); do \
+		echo "fuzz $$target"; \
+		$(GO) test -run '^$$' -fuzz "^$$target$$" -fuzztime $(FUZZTIME) ./internal/sanitize/ || exit 1; \
+	done
+
+vet:
+	$(GO) vet ./...
+
+lint:
+	golangci-lint run ./...
+
+fmt:
+	gofmt -s -w .
+
+tidy:
+	$(GO) mod tidy
+
+docker:
+	docker build --build-arg VERSION=$(VERSION) -t inbound-gate:$(VERSION) .
+
+clean:
+	rm -rf bin coverage.out
