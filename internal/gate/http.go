@@ -1,0 +1,291 @@
+package gate
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/armanfatemi/inbound-gate/envelope"
+	"github.com/armanfatemi/inbound-gate/internal/audit"
+	"github.com/armanfatemi/inbound-gate/internal/store"
+)
+
+// Handler serves the webhook listener: POST /in/{source} and GET /healthz.
+func (g *Gate) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/in/{source}", g.serveIngress)
+	mux.HandleFunc("GET /healthz", g.serveHealth)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found; webhooks go to POST /in/<source-id>"})
+	})
+	return mux
+}
+
+func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	id := r.PathValue("source")
+	in := Input{SourceID: id, Header: r.Header, RemoteIP: g.clientIP(r)}
+	rec := audit.Record{Source: id, RemoteIP: in.RemoteIP}
+	rejectWith := func(status int, reason string) {
+		out := g.reject(in, rec, start, status, reason)
+		writeJSON(w, out.Status, map[string]string{"error": out.Reason})
+	}
+
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		rejectWith(http.StatusMethodNotAllowed, "method "+r.Method+" not allowed; use POST")
+		return
+	}
+	src, ok := g.sources[id]
+	if !ok {
+		rejectWith(http.StatusNotFound, "unknown source")
+		return
+	}
+	if len(src.cfg.AllowNets) > 0 && !allowed(src.cfg.AllowNets, in.RemoteIP) {
+		rejectWith(http.StatusForbidden, "client address not in allow_ips")
+		return
+	}
+	if !src.limiter.Allow() {
+		w.Header().Set("Retry-After", "1")
+		rejectWith(http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
+	max := g.cfg.Server.MaxBodyBytes
+	if r.ContentLength > max {
+		rejectWith(http.StatusRequestEntityTooLarge, "body larger than "+strconv.FormatInt(max, 10)+" bytes")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			rejectWith(http.StatusRequestEntityTooLarge, "body larger than "+strconv.FormatInt(max, 10)+" bytes")
+			return
+		}
+		rejectWith(http.StatusBadRequest, "could not read body")
+		return
+	}
+	in.Body = body
+
+	out := g.Process(r.Context(), in)
+	if out.Accepted() {
+		resp := map[string]string{"status": "accepted"}
+		if out.Stage == audit.StageDuplicate {
+			resp["status"] = "duplicate"
+		} else if out.Envelope != nil {
+			resp["id"] = out.Envelope.EnvelopeID
+		}
+		writeJSON(w, out.Status, resp)
+		return
+	}
+	if out.Status == http.StatusTooManyRequests || out.Status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "5")
+	}
+	writeJSON(w, out.Status, map[string]string{"error": out.Reason})
+}
+
+func (g *Gate) serveHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := g.store.Ping(ctx); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable", "error": "storage unreachable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// clientIP is the connection's address, or, when the connection comes from
+// a trusted proxy, the rightmost X-Forwarded-For address that is not itself
+// a trusted proxy.
+func (g *Gate) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	addr = addr.Unmap()
+	trusted := g.cfg.Server.TrustedPrefixes
+	if !allowedAddr(trusted, addr) {
+		return addr.String()
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break
+		}
+		a = a.Unmap()
+		if !allowedAddr(trusted, a) {
+			return a.String()
+		}
+	}
+	return addr.String()
+}
+
+func allowed(nets []netip.Prefix, ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	return allowedAddr(nets, a.Unmap())
+}
+
+func allowedAddr(nets []netip.Prefix, a netip.Addr) bool {
+	for _, n := range nets {
+		if n.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// AdminHandler serves /metrics, /healthz and, when an admin token is
+// configured, the quarantine API under /admin/.
+func (g *Gate) AdminHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", g.metrics.Handler())
+	mux.HandleFunc("GET /healthz", g.serveHealth)
+	if g.cfg.Server.AdminToken != "" {
+		mux.HandleFunc("GET /admin/quarantine", g.admin(g.serveList))
+		mux.HandleFunc("GET /admin/quarantine/{id}", g.admin(g.serveShow))
+		mux.HandleFunc("POST /admin/quarantine/{id}/release", g.admin(g.serveRelease))
+		mux.HandleFunc("POST /admin/quarantine/{id}/drop", g.admin(g.serveDrop))
+	} else {
+		mux.HandleFunc("/admin/", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "admin API disabled; set server.admin_token_env"})
+		})
+	}
+	return mux
+}
+
+func (g *Gate) admin(next http.HandlerFunc) http.HandlerFunc {
+	want := []byte("Bearer " + g.cfg.Server.AdminToken)
+	return func(w http.ResponseWriter, r *http.Request) {
+		got := []byte(r.Header.Get("Authorization"))
+		if subtle.ConstantTimeCompare(got, want) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or wrong admin token"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (g *Gate) serveList(w http.ResponseWriter, r *http.Request) {
+	status := r.URL.Query().Get("status")
+	if status == "" {
+		status = store.StatusHeld
+	}
+	if status == "all" {
+		status = ""
+	}
+	limit := 100
+	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 && v <= 1000 {
+		limit = v
+	}
+	list, err := g.store.ListQuarantine(r.Context(), status, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if list == nil {
+		list = []store.Quarantined{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": list})
+}
+
+func (g *Gate) serveShow(w http.ResponseWriter, r *http.Request) {
+	q, err := g.store.GetQuarantine(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": q, "envelope": json.RawMessage(q.Envelope)})
+}
+
+func (g *Gate) serveRelease(w http.ResponseWriter, r *http.Request) {
+	if err := g.Release(r.Context(), r.PathValue("id"), "admin-api"); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "released"})
+}
+
+func (g *Gate) serveDrop(w http.ResponseWriter, r *http.Request) {
+	if err := g.Drop(r.Context(), r.PathValue("id"), "admin-api"); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "dropped"})
+}
+
+func writeStoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no quarantined event with that id"})
+	case errors.Is(err, store.ErrNotHeld):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "event was already released or dropped"})
+	default:
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+}
+
+// Release queues a quarantined event for delivery. by names who released
+// it, for the audit log.
+func (g *Gate) Release(ctx context.Context, id, by string) error {
+	q, err := g.store.GetQuarantine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if q.Status != store.StatusHeld {
+		return store.ErrNotHeld
+	}
+	var env envelope.Envelope
+	if err := json.Unmarshal(q.Envelope, &env); err != nil {
+		return err
+	}
+	env.Policy.Action = envelope.ActionDeliver
+	env.Policy.Released = true
+	env.Policy.Reason = "released by operator; held because: " + q.Reason
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return err
+	}
+	if err := g.store.Release(ctx, id, raw, g.now()); err != nil {
+		return err
+	}
+	g.notify()
+	g.audit.Log(audit.Record{Stage: audit.StageReleased, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Reason: "released by " + by})
+	return nil
+}
+
+// Drop discards a quarantined event; the record is kept for audit.
+func (g *Gate) Drop(ctx context.Context, id, by string) error {
+	q, err := g.store.GetQuarantine(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := g.store.Drop(ctx, id, g.now()); err != nil {
+		return err
+	}
+	g.audit.Log(audit.Record{Stage: audit.StageDropped, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Reason: "dropped by " + by})
+	return nil
+}

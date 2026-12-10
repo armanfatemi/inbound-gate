@@ -1,0 +1,394 @@
+// Package gate is the pipeline: it takes a received webhook through
+// authentication, classification, sanitizing, detection and policy, and
+// records the outcome durably before the sender gets its response.
+package gate
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"golang.org/x/time/rate"
+
+	"github.com/armanfatemi/inbound-gate/envelope"
+	"github.com/armanfatemi/inbound-gate/internal/adapter"
+	"github.com/armanfatemi/inbound-gate/internal/audit"
+	"github.com/armanfatemi/inbound-gate/internal/auth"
+	"github.com/armanfatemi/inbound-gate/internal/config"
+	"github.com/armanfatemi/inbound-gate/internal/detector"
+	"github.com/armanfatemi/inbound-gate/internal/policy"
+	"github.com/armanfatemi/inbound-gate/internal/sanitize"
+	"github.com/armanfatemi/inbound-gate/internal/store"
+	"github.com/armanfatemi/inbound-gate/internal/version"
+)
+
+// Gate holds the compiled configuration and its collaborators.
+type Gate struct {
+	cfg       *config.Config
+	store     *store.Store
+	audit     *audit.Logger
+	metrics   *audit.Metrics
+	detectors *detector.Set
+	policy    *policy.Engine
+	sources   map[string]*source
+
+	now   func() time.Time
+	newID func() string
+	wake  chan struct{}
+}
+
+type source struct {
+	cfg      *config.Source
+	verifier auth.Verifier
+	adapter  adapter.Adapter
+	sanitize sanitize.Options
+	limiter  *rate.Limiter
+}
+
+// Options are the collaborators New does not build itself.
+type Options struct {
+	Audit   *audit.Logger  // nil discards
+	Metrics *audit.Metrics // nil creates a private registry
+	Now     func() time.Time
+	NewID   func() string
+}
+
+// New compiles everything the config describes. It fails on any problem
+// that would otherwise surface on the first webhook.
+func New(cfg *config.Config, st *store.Store, opts Options) (*Gate, error) {
+	g := &Gate{
+		cfg:     cfg,
+		store:   st,
+		audit:   opts.Audit,
+		metrics: opts.Metrics,
+		sources: map[string]*source{},
+		now:     opts.Now,
+		newID:   opts.NewID,
+		wake:    make(chan struct{}, 1),
+	}
+	if g.audit == nil {
+		g.audit = audit.New(false)
+	}
+	if g.metrics == nil {
+		g.metrics = audit.NewMetrics()
+	}
+	if g.now == nil {
+		g.now = time.Now
+	}
+	if g.newID == nil {
+		g.newID = NewEnvelopeID
+	}
+	g.detectors = detector.Build(cfg.Detectors)
+	g.detectors.Observe = func(name, result string, d time.Duration) {
+		g.metrics.Detector.WithLabelValues(name, result).Observe(d.Seconds())
+	}
+	pol, err := policy.Compile(cfg.Policy, g.detectors.Names())
+	if err != nil {
+		return nil, err
+	}
+	g.policy = pol
+	var problems []string
+	for i := range cfg.Sources {
+		sc := &cfg.Sources[i]
+		ad, err := adapter.ForSource(sc)
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		g.sources[sc.ID] = &source{
+			cfg:      sc,
+			verifier: auth.ForSource(sc),
+			adapter:  ad,
+			sanitize: sanitize.FromConfig(sc.Sanitize),
+			limiter:  rate.NewLimiter(rate.Limit(sc.RateLimit.PerSecond), sc.RateLimit.Burst),
+		}
+	}
+	if len(problems) > 0 {
+		return nil, &config.Error{Problems: problems}
+	}
+	return g, nil
+}
+
+// Wake returns a channel that receives when an envelope is queued.
+func (g *Gate) Wake() <-chan struct{} { return g.wake }
+
+func (g *Gate) notify() {
+	select {
+	case g.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Input is one received webhook.
+type Input struct {
+	SourceID string
+	Header   http.Header
+	Body     []byte
+	RemoteIP string
+	// SkipVerify treats the request as correctly signed. For gate test.
+	SkipVerify bool
+	// DryRun decides without recording anything or writing the audit log.
+	DryRun bool
+}
+
+// Outcome is what happened to one webhook.
+type Outcome struct {
+	Status   int    // HTTP status for the sender
+	Stage    string // audit stage
+	Reason   string
+	Envelope *envelope.Envelope
+}
+
+// Accepted reports whether the sender should consider the webhook received.
+func (o Outcome) Accepted() bool { return o.Status == http.StatusAccepted }
+
+// Process runs the pipeline for one webhook.
+func (g *Gate) Process(ctx context.Context, in Input) Outcome {
+	start := time.Now()
+	received := g.now().UTC()
+	sum := sha256.Sum256(in.Body)
+	contentHash := hex.EncodeToString(sum[:])
+	rec := audit.Record{Source: in.SourceID, RemoteIP: in.RemoteIP, ContentSHA256: contentHash, BodyBytes: len(in.Body), DryRun: in.DryRun}
+
+	src, ok := g.sources[in.SourceID]
+	if !ok {
+		return g.reject(in, rec, start, http.StatusNotFound, "unknown source")
+	}
+	if !adapter.AcceptsMedia(src.cfg.Kind, adapter.MediaType(in.Header)) {
+		return g.reject(in, rec, start, http.StatusUnsupportedMediaType, "unsupported content type "+adapter.MediaType(in.Header))
+	}
+
+	// 1. Authenticate.
+	verified := true
+	var timestamp string
+	if !in.SkipVerify {
+		res, err := src.verifier.Verify(in.Header, in.Body, received)
+		if err != nil {
+			return g.reject(in, rec, start, http.StatusUnauthorized, "authentication failed: "+err.Error())
+		}
+		verified, timestamp = res.Verified, res.Timestamp
+	}
+	rec.Verified = &verified
+
+	// 2. Classify.
+	ev, err := src.adapter.Adapt(adapter.Request{Header: in.Header, Body: in.Body})
+	if err != nil {
+		return g.reject(in, rec, start, http.StatusBadRequest, err.Error())
+	}
+	rec.EventType, rec.DeliveryID = ev.Type, ev.DeliveryID
+
+	// 3. Replay and duplicate check. A replay with a forged delivery id
+	// still has the same body; a replay with a changed body fails the
+	// signature.
+	keys := dedupeKeys(timestamp, in.Body, ev.DeliveryID)
+	after := received.Add(-g.cfg.Storage.DedupeWindow.D())
+	if g.store != nil {
+		if dup, err := g.store.Seen(ctx, src.cfg.ID, keys, after); err != nil {
+			return g.fail(in, rec, start, err)
+		} else if dup {
+			return g.duplicate(in, rec, start)
+		}
+	}
+
+	// 4. Sanitize.
+	env := &envelope.Envelope{
+		GateVersion:   version.Version,
+		EnvelopeID:    g.newID(),
+		ReceivedAt:    received,
+		Source:        envelope.Source{ID: src.cfg.ID, Kind: src.cfg.Kind, Verified: verified, DeliveryID: ev.DeliveryID},
+		Event:         envelope.Event{Type: ev.Type, Structural: ev.Structural},
+		ContentSHA256: contentHash,
+	}
+	for _, f := range ev.Fields {
+		osum := sha256.Sum256([]byte(f.Text))
+		r := sanitize.Clean(f.Text, src.sanitize)
+		trust := f.Trust
+		if !trust.Valid() {
+			trust = envelope.TrustUnknown
+		}
+		env.Untrusted = append(env.Untrusted, envelope.Field{
+			Name:           f.Name,
+			Author:         envelope.Author{ID: f.Author, Trust: trust},
+			Text:           r.Text,
+			OriginalSHA256: hex.EncodeToString(osum[:]),
+			Modifications:  r.Modifications,
+			Truncated:      r.Truncated,
+		})
+	}
+
+	// 5. Detectors.
+	var failedClosed []string
+	if g.detectors.Len() > 0 && len(env.Untrusted) > 0 {
+		din := detector.Input{Source: src.cfg.ID, EventType: ev.Type}
+		for _, f := range env.Untrusted {
+			din.Fields = append(din.Fields, detector.InputField{Name: f.Name, Text: f.Text, Author: f.Author.ID, Trust: string(f.Author.Trust)})
+		}
+		dr := g.detectors.Run(ctx, din)
+		env.Detectors, failedClosed = dr.Results, dr.FailedClosed
+	}
+
+	// 6. Policy.
+	d := g.policy.Decide(policy.Input{
+		Source: env.Source, EventType: ev.Type, Structural: ev.Structural,
+		Fields: env.Untrusted, Detectors: env.Detectors, BodyBytes: len(in.Body),
+	})
+	if len(failedClosed) > 0 && d.Action == envelope.ActionDeliver {
+		d = policy.Decision{Rule: "detector-error", Action: envelope.ActionQuarantine,
+			Reason: "detector failed with on_error: quarantine: " + strings.Join(failedClosed, ", ")}
+	}
+	env.Policy = envelope.Decision{Rule: d.Rule, Action: d.Action, Reason: d.Reason}
+	if d.Action == envelope.ActionDeliver {
+		for i := range env.Untrusted {
+			if policy.Matches(d.Redact, env.Untrusted[i].Name) {
+				env.Untrusted[i].Text = ""
+				env.Untrusted[i].Redacted = true
+				env.Policy.Redacted = append(env.Policy.Redacted, env.Untrusted[i].Name)
+			}
+		}
+	}
+
+	rec.EnvelopeID = env.EnvelopeID
+	rec.Action, rec.Rule, rec.Reason = string(d.Action), d.Rule, d.Reason
+	rec.Fields = audit.Fields(env.Untrusted, g.audit.IncludeContent)
+	rec.Redacted = env.Policy.Redacted
+	rec.Detectors = env.Detectors
+
+	if in.DryRun {
+		return Outcome{Status: http.StatusAccepted, Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
+	}
+
+	// 7. Record durably, then answer the sender.
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return g.fail(in, rec, start, err)
+	}
+	c := store.Commit{
+		Source: src.cfg.ID, Keys: keys, DedupeAfter: after, At: received, Action: string(d.Action),
+		EnvelopeID: env.EnvelopeID, EventType: ev.Type, URL: src.cfg.DeliverURL, Envelope: raw, Reason: d.Reason,
+	}
+	if d.Action == envelope.ActionQuarantine && src.cfg.Sanitize.RetainOriginal {
+		c.Original = in.Body
+	}
+	if err := g.store.Commit(ctx, c); err != nil {
+		if errors.Is(err, store.ErrDuplicate) {
+			return g.duplicate(in, rec, start)
+		}
+		return g.fail(in, rec, start, err)
+	}
+	if d.Action == envelope.ActionDeliver {
+		g.notify()
+	}
+
+	rec.Stage, rec.HTTPStatus = audit.StageDecided, http.StatusAccepted
+	rec.LatencyMS = ms(time.Since(start))
+	g.audit.Log(rec)
+	g.metrics.Requests.WithLabelValues(src.cfg.ID, "accepted").Inc()
+	g.metrics.Decisions.WithLabelValues(src.cfg.ID, string(d.Action), d.Rule).Inc()
+	g.metrics.Latency.WithLabelValues(src.cfg.ID).Observe(time.Since(start).Seconds())
+	return Outcome{Status: http.StatusAccepted, Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
+}
+
+func dedupeKeys(timestamp string, body []byte, deliveryID string) []string {
+	h := sha256.New()
+	h.Write([]byte(timestamp))
+	h.Write([]byte{0})
+	h.Write(body)
+	keys := []string{"body:" + hex.EncodeToString(h.Sum(nil))}
+	if deliveryID != "" {
+		keys = append(keys, "id:"+deliveryID)
+	}
+	return keys
+}
+
+func (g *Gate) reject(in Input, rec audit.Record, start time.Time, status int, reason string) Outcome {
+	rec.Stage, rec.HTTPStatus, rec.Reason = audit.StageRejected, status, reason
+	g.finish(in, rec, start, outcomeLabel(status))
+	return Outcome{Status: status, Stage: audit.StageRejected, Reason: reason}
+}
+
+func (g *Gate) duplicate(in Input, rec audit.Record, start time.Time) Outcome {
+	rec.Stage, rec.HTTPStatus, rec.Reason = audit.StageDuplicate, http.StatusAccepted, "already received"
+	rec.EnvelopeID = ""
+	g.finish(in, rec, start, "duplicate")
+	return Outcome{Status: http.StatusAccepted, Stage: audit.StageDuplicate, Reason: "already received"}
+}
+
+func (g *Gate) fail(in Input, rec audit.Record, start time.Time, err error) Outcome {
+	rec.Stage, rec.HTTPStatus, rec.Reason = audit.StageError, http.StatusServiceUnavailable, err.Error()
+	g.finish(in, rec, start, "error")
+	// 503 tells the sender to retry later; nothing was recorded.
+	return Outcome{Status: http.StatusServiceUnavailable, Stage: audit.StageError, Reason: "temporarily unavailable"}
+}
+
+func (g *Gate) finish(in Input, rec audit.Record, start time.Time, outcome string) {
+	if in.DryRun {
+		return
+	}
+	rec.LatencyMS = ms(time.Since(start))
+	g.audit.Log(rec)
+	label := in.SourceID
+	if _, ok := g.sources[label]; !ok {
+		label = "unknown" // bound the metric's cardinality
+	}
+	g.metrics.Requests.WithLabelValues(label, outcome).Inc()
+}
+
+func outcomeLabel(status int) string {
+	switch status {
+	case http.StatusUnauthorized:
+		return "unauthenticated"
+	case http.StatusNotFound:
+		return "unknown_source"
+	case http.StatusUnsupportedMediaType:
+		return "unsupported_media"
+	case http.StatusBadRequest:
+		return "malformed"
+	case http.StatusRequestEntityTooLarge:
+		return "too_large"
+	case http.StatusTooManyRequests:
+		return "rate_limited"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusMethodNotAllowed:
+		return "bad_method"
+	}
+	return fmt.Sprintf("status_%d", status)
+}
+
+func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+
+const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+// NewEnvelopeID returns "env_" plus a 26-character, time-sortable id
+// (48-bit millisecond timestamp and 80 random bits, Crockford base32).
+func NewEnvelopeID() string {
+	var b [16]byte
+	ms := uint64(time.Now().UnixMilli())
+	for i := 5; i >= 0; i-- {
+		b[i] = byte(ms)
+		ms >>= 8
+	}
+	_, _ = rand.Read(b[6:])
+	out := make([]byte, 26)
+	// 128 bits -> 26 base32 characters: start with 2 implicit zero bits
+	// so 130 bits divide evenly into 5-bit groups.
+	var acc uint64
+	bits, idx := 2, 0
+	for _, x := range b {
+		acc = acc<<8 | uint64(x)
+		bits += 8
+		for bits >= 5 {
+			bits -= 5
+			out[idx] = crockford[(acc>>uint(bits))&31]
+			idx++
+		}
+	}
+	return "env_" + string(out)
+}

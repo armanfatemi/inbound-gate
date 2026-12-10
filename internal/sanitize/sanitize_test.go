@@ -45,6 +45,7 @@ func run(t *testing.T, o Options, cases []tc) {
 func TestPlainTextUntouched(t *testing.T) {
 	run(t, Defaults(), []tc{
 		{"ascii", "Build fails on arm64.\n\nSteps:\n1. run `make`", "Build fails on arm64.\n\nSteps:\n1. run `make`", nil},
+		{"emoji sequences kept", "family \U0001F468\u200D\U0001F469\u200D\U0001F467 heart \u2764\uFE0F keycap 1\uFE0F\u20E3 tone \U0001F44D\U0001F3FD", "family \U0001F468\u200D\U0001F469\u200D\U0001F467 heart \u2764\uFE0F keycap 1\uFE0F\u20E3 tone \U0001F44D\U0001F3FD", nil},
 		{"unicode", "Café 日本語 — emoji 🎉 ok", "Café 日本語 — emoji 🎉 ok", nil},
 		{"comparison not a tag", "if a < b && c > d { }", "if a < b && c > d { }", nil},
 		{"autolink kept", "see <https://example.com/x>", "see <https://example.com/x>", nil},
@@ -62,6 +63,8 @@ func TestCharacters(t *testing.T) {
 		{"bidi", "abc\u202Edcb\u202C\u2066x\u2069\u200E\u200F\u061C", "abcdcbx", map[string]int{KindBidi: 7}},
 		{"tag smuggling", tagged, "hi", map[string]int{KindTag: 5}},
 		{"variation selectors", "A\uFE00\uFE0F" + string(rune(0xE0100)) + string(rune(0xE01EF)), "A", map[string]int{KindVariation: 4}},
+		{"selector run after emoji", "\u2764\uFE0F\uFE0F\uFE0E\uFE01", "\u2764\uFE0F", map[string]int{KindVariation: 3}},
+		{"joiner not between emoji", "a\u200D\U0001F600 \U0001F600\u200Db \U0001F600\u200D\u200D\U0001F600", "a\U0001F600 \U0001F600b \U0001F600\u200D\U0001F600", map[string]int{KindInvisible: 3}},
 		{"controls", "a\x00b\x07c\x1Bd\x7Fe\u0085f", "abcdef", map[string]int{KindControl: 5}},
 		{"line separators become newlines", "a\u2028b\u2029c", "a\nb\nc", map[string]int{KindControl: 2}},
 		{"nfc", "e\u0301", "\u00e9", map[string]int{KindNormalized: 1}},
@@ -238,10 +241,16 @@ func FuzzClean(f *testing.F) {
 		if !utf8.ValidString(r.Text) {
 			t.Fatal("output is not valid UTF-8")
 		}
-		for _, ch := range r.Text {
-			if IsRemovedRune(ch) {
-				t.Fatalf("output contains removed rune %U", ch)
+		rs := []rune(r.Text)
+		var prev rune
+		for i, ch := range rs {
+			if IsRemovedRune(ch) && !keepInEmoji(rs, i, prev) {
+				t.Fatalf("output contains removed rune %U outside an emoji sequence", ch)
 			}
+			if (ch == vs15 || ch == vs16) && (prev == vs15 || prev == vs16) {
+				t.Fatalf("selector run survived")
+			}
+			prev = ch
 		}
 		if utf8.RuneCountInString(r.Text) > o.MaxChars {
 			t.Fatal("output longer than limit")
@@ -276,7 +285,7 @@ func TestLargeAdversarialInputIsFast(t *testing.T) {
 		"role tokens":     `<|a|`,
 		"links":           `[a](b "c") `,
 		"ref defs":        "[x]: y\n",
-		"invisible chars": "a​",
+		"invisible chars": "a\u200B",
 	}
 	for name, unit := range shapes {
 		in := strings.Repeat(unit, (1<<20)/len(unit))
