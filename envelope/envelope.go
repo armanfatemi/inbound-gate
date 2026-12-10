@@ -49,6 +49,17 @@ type Source struct {
 type Event struct {
 	Type       string         `json:"type"`
 	Structural map[string]any `json:"structural"`
+	// Modifications lists hidden characters removed from structural values.
+	// Provider-generated values rarely contain any; when they do, the value
+	// was probably chosen by a person (a label or category name).
+	Modifications []StructuralModification `json:"modifications,omitempty"`
+}
+
+// StructuralModification records a change to one structural value.
+type StructuralModification struct {
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Count int    `json:"count"`
 }
 
 // Author identifies who wrote an untrusted field.

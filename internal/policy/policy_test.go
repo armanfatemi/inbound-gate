@@ -102,7 +102,7 @@ func TestVariables(t *testing.T) {
 
 func TestNoFields(t *testing.T) {
 	in := Input{EventType: "ping"}
-	e := compile(t, "drop", config.Rule{Name: "r", When: `!has_untrusted && min_trust == "owner" && !hidden_content && sender == ""`, Action: "deliver"})
+	e := compile(t, "drop", config.Rule{Name: "r", When: `!has_untrusted && min_trust == "unknown" && !trust_at_least(min_trust, "external") && !hidden_content && sender == ""`, Action: "deliver"})
 	if d := e.Decide(in); d.Rule != "r" {
 		t.Fatalf("%+v", d)
 	}

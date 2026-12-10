@@ -204,7 +204,7 @@ var ghEvents = map[string]eventSpec{
 	},
 	"push": {
 		structural: merge(ghCommon, map[string]string{
-			"ref": "ref", "before": "before", "after": "after", "base_ref": "base_ref",
+			"before": "before", "after": "after",
 			"created": "created", "deleted": "deleted", "forced": "forced", "compare": "compare",
 			"pusher.name":    "pusher.name",
 			"head_commit.id": "head_commit.id",
@@ -213,8 +213,14 @@ var ghEvents = map[string]eventSpec{
 			"commits.author": "commits[*].author.username",
 		}),
 		// Commit messages may come from anyone whose commits were merged,
-		// so they carry no author_association.
-		authored: []authored{{"commits[*].message", "commits[*].author.username", ""}},
+		// and the author is taken from the unverified git author email, so
+		// they are always trust unknown; trusted_users does not apply.
+		authored: []authored{
+			{"commits[*].message", "commits[*].author.username", ""},
+			// Branch and tag names are typed by the pusher.
+			{"ref", "sender.login", ""},
+			{"base_ref", "sender.login", ""},
+		},
 	},
 }
 
@@ -355,7 +361,11 @@ func (g *github) Adapt(r Request) (*Event, error) {
 			if f.hasAssoc {
 				assoc = str(firstAt(doc, f.assoc, m.Path))
 			}
-			ev.Fields = append(ev.Fields, Field{Name: m.Path, Text: text, Author: login, Trust: g.trust(login, assoc)})
+			trust := envelope.TrustUnknown
+			if f.hasAssoc {
+				trust = g.trust(login, assoc)
+			}
+			ev.Fields = append(ev.Fields, Field{Name: m.Path, Text: text, Author: login, Trust: trust})
 		}
 	}
 	if g.untrusted {

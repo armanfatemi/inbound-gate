@@ -12,10 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
-
-	"golang.org/x/time/rate"
 
 	"github.com/armanfatemi/inbound-gate/envelope"
 	"github.com/armanfatemi/inbound-gate/internal/adapter"
@@ -38,6 +37,7 @@ type Gate struct {
 	detectors *detector.Set
 	policy    *policy.Engine
 	sources   map[string]*source
+	limits    *ipLimits
 
 	now   func() time.Time
 	newID func() string
@@ -49,7 +49,6 @@ type source struct {
 	verifier auth.Verifier
 	adapter  adapter.Adapter
 	sanitize sanitize.Options
-	limiter  *rate.Limiter
 }
 
 // Options are the collaborators New does not build itself.
@@ -69,6 +68,7 @@ func New(cfg *config.Config, st *store.Store, opts Options) (*Gate, error) {
 		audit:   opts.Audit,
 		metrics: opts.Metrics,
 		sources: map[string]*source{},
+		limits:  newIPLimits(),
 		now:     opts.Now,
 		newID:   opts.NewID,
 		wake:    make(chan struct{}, 1),
@@ -107,7 +107,6 @@ func New(cfg *config.Config, st *store.Store, opts Options) (*Gate, error) {
 			verifier: auth.ForSource(sc),
 			adapter:  ad,
 			sanitize: sanitize.FromConfig(sc.Sanitize),
-			limiter:  rate.NewLimiter(rate.Limit(sc.RateLimit.PerSecond), sc.RateLimit.Burst),
 		}
 	}
 	if len(problems) > 0 {
@@ -206,6 +205,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 		Event:         envelope.Event{Type: ev.Type, Structural: ev.Structural},
 		ContentSHA256: contentHash,
 	}
+	env.Event.Modifications = cleanStructural(ev.Structural)
 	for _, f := range ev.Fields {
 		osum := sha256.Sum256([]byte(f.Text))
 		r := sanitize.Clean(f.Text, src.sanitize)
@@ -236,7 +236,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 
 	// 6. Policy.
 	d := g.policy.Decide(policy.Input{
-		Source: env.Source, EventType: ev.Type, Structural: ev.Structural,
+		Source: env.Source, EventType: ev.Type, Structural: ev.Structural, StructuralMods: env.Event.Modifications,
 		Fields: env.Untrusted, Detectors: env.Detectors, BodyBytes: len(in.Body),
 	})
 	if len(failedClosed) > 0 && d.Action == envelope.ActionDeliver {
@@ -295,6 +295,11 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	return Outcome{Status: http.StatusAccepted, Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
 }
 
+// dedupeKeys are the keys an event is remembered by: the delivery id and a
+// hash of the signed timestamp and body, so a replay with a forged delivery
+// id is still caught. The cost: for a sender that signs no timestamp, two
+// distinct events with byte-identical bodies inside dedupe_window count as
+// one, because nothing signed tells them apart from a replay.
 func dedupeKeys(timestamp string, body []byte, deliveryID string) []string {
 	h := sha256.New()
 	h.Write([]byte(timestamp))
@@ -391,4 +396,38 @@ func NewEnvelopeID() string {
 		}
 	}
 	return "env_" + string(out)
+}
+
+// cleanStructural removes hidden characters from structural string values
+// (and strings in structural lists) in place, and reports what it removed.
+// Normalisation alone is not reported: it hides nothing.
+func cleanStructural(st map[string]any) []envelope.StructuralModification {
+	var out []envelope.StructuralModification
+	clean := func(name, s string) string {
+		r := sanitize.Clean(s, sanitize.CharsOnly)
+		for _, m := range r.Modifications {
+			if m.Kind != sanitize.KindNormalized {
+				out = append(out, envelope.StructuralModification{Name: name, Kind: m.Kind, Count: m.Count})
+			}
+		}
+		return r.Text
+	}
+	names := make([]string, 0, len(st))
+	for k := range st {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		switch v := st[k].(type) {
+		case string:
+			st[k] = clean(k, v)
+		case []any:
+			for i, e := range v {
+				if s, ok := e.(string); ok {
+					v[i] = clean(k, s)
+				}
+			}
+		}
+	}
+	return out
 }

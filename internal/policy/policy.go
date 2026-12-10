@@ -27,9 +27,12 @@ type Input struct {
 	Source     envelope.Source
 	EventType  string
 	Structural map[string]any
-	Fields     []envelope.Field // sanitized
-	Detectors  []envelope.DetectorResult
-	BodyBytes  int
+	// StructuralMods are hidden characters removed from structural values;
+	// they count toward sanitize totals and hidden_content.
+	StructuralMods []envelope.StructuralModification
+	Fields         []envelope.Field // sanitized
+	Detectors      []envelope.DetectorResult
+	BodyBytes      int
 }
 
 // Decision is the outcome for one event.
@@ -213,10 +216,12 @@ func (e *Engine) activation(in Input) map[string]any {
 		})
 		trusts = append(trusts, f.Author.Trust)
 	}
-	minTrust := envelope.TrustOwner
-	if len(trusts) > 0 {
-		minTrust = envelope.Lowest(trusts)
+	for _, m := range in.StructuralMods {
+		totals[m.Kind] += int64(m.Count)
 	}
+	// No authored text means nobody vouched for anything: unknown, so that
+	// an outsider's star or fork never passes a trust rule.
+	minTrust := envelope.Lowest(trusts)
 	hidden := false
 	for _, k := range hiddenKinds {
 		if totals[k] > 0 {

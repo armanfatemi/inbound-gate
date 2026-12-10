@@ -237,7 +237,8 @@ func (s *Store) Retry(ctx context.Context, id string, attempts int, next time.Ti
 }
 
 // FailToQuarantine moves an undeliverable envelope from the outbox to
-// quarantine, replacing its stored envelope with env.
+// quarantine, replacing its stored envelope with env. An envelope that was
+// released earlier goes back to held.
 func (s *Store) FailToQuarantine(ctx context.Context, id, eventType, reason string, env []byte, at time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -256,7 +257,9 @@ func (s *Store) FailToQuarantine(ctx context.Context, id, eventType, reason stri
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, created_at, updated_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(envelope_id) DO UPDATE SET
+		   status = 'held', reason = excluded.reason, envelope = excluded.envelope, updated_at = excluded.updated_at`,
 		id, source, eventType, url, reason, env, at.UnixMilli(), at.UnixMilli()); err != nil {
 		return err
 	}

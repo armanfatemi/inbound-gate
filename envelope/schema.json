@@ -5,101 +5,258 @@
   "description": "What Inbound Gate delivers to an agent for one inbound event. Authored text appears only under 'untrusted'.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["gate_version", "envelope_id", "received_at", "source", "event", "untrusted", "detectors", "policy", "content_sha256"],
+  "required": [
+    "gate_version",
+    "envelope_id",
+    "received_at",
+    "source",
+    "event",
+    "untrusted",
+    "detectors",
+    "policy",
+    "content_sha256"
+  ],
   "properties": {
-    "gate_version": { "type": "string", "minLength": 1 },
-    "envelope_id": { "type": "string", "minLength": 1 },
-    "received_at": { "type": "string", "format": "date-time" },
+    "gate_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "envelope_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "received_at": {
+      "type": "string",
+      "format": "date-time"
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "verified"],
+      "required": [
+        "id",
+        "kind",
+        "verified"
+      ],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "kind": { "type": "string", "minLength": 1 },
-        "verified": { "type": "boolean", "description": "True when the sender's signature was checked and matched." },
-        "delivery_id": { "type": "string" }
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verified": {
+          "type": "boolean",
+          "description": "True when the sender's signature was checked and matched."
+        },
+        "delivery_id": {
+          "type": "string"
+        }
       }
     },
     "event": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "structural"],
+      "required": [
+        "type",
+        "structural"
+      ],
       "properties": {
-        "type": { "type": "string", "minLength": 1 },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
         "structural": {
           "type": "object",
           "description": "Provider-generated identifiers, enums, counts, timestamps and URLs. Never authored text."
+        },
+        "modifications": {
+          "type": "array",
+          "description": "Hidden characters removed from structural values. Absent when nothing was removed.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "kind",
+              "count"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
         }
       }
     },
     "untrusted": {
       "type": "array",
-      "items": { "$ref": "#/$defs/field" }
+      "items": {
+        "$ref": "#/$defs/field"
+      }
     },
     "detectors": {
       "type": "array",
-      "items": { "$ref": "#/$defs/detector" }
+      "items": {
+        "$ref": "#/$defs/detector"
+      }
     },
     "policy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["rule", "action"],
+      "required": [
+        "rule",
+        "action"
+      ],
       "properties": {
-        "rule": { "type": "string" },
-        "action": { "enum": ["deliver", "drop", "quarantine"] },
-        "reason": { "type": "string" },
-        "redacted": { "type": "array", "items": { "type": "string" } },
-        "released": { "type": "boolean" }
+        "rule": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "deliver",
+            "drop",
+            "quarantine"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "redacted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "released": {
+          "type": "boolean"
+        }
       }
     },
-    "content_sha256": { "$ref": "#/$defs/sha256", "description": "SHA-256 of the raw request body as received." }
+    "content_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "SHA-256 of the raw request body as received."
+    }
   },
   "$defs": {
-    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "trust": { "enum": ["unknown", "external", "contributor", "collaborator", "member", "owner"] },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "trust": {
+      "enum": [
+        "unknown",
+        "external",
+        "contributor",
+        "collaborator",
+        "member",
+        "owner"
+      ]
+    },
     "field": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "author", "text", "original_sha256", "modifications", "truncated"],
+      "required": [
+        "name",
+        "author",
+        "text",
+        "original_sha256",
+        "modifications",
+        "truncated"
+      ],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
         "author": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "trust"],
+          "required": [
+            "id",
+            "trust"
+          ],
           "properties": {
-            "id": { "type": "string" },
-            "trust": { "$ref": "#/$defs/trust" }
+            "id": {
+              "type": "string"
+            },
+            "trust": {
+              "$ref": "#/$defs/trust"
+            }
           }
         },
-        "text": { "type": "string" },
-        "original_sha256": { "$ref": "#/$defs/sha256" },
+        "text": {
+          "type": "string"
+        },
+        "original_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
         "modifications": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["kind", "count"],
+            "required": [
+              "kind",
+              "count"
+            ],
             "properties": {
-              "kind": { "type": "string", "minLength": 1 },
-              "count": { "type": "integer", "minimum": 1 }
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
             }
           }
         },
-        "truncated": { "type": "boolean" },
-        "redacted": { "type": "boolean" }
+        "truncated": {
+          "type": "boolean"
+        },
+        "redacted": {
+          "type": "boolean"
+        }
       }
     },
     "detector": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["detector", "score"],
+      "required": [
+        "detector",
+        "score"
+      ],
       "properties": {
-        "detector": { "type": "string", "minLength": 1 },
-        "score": { "type": "number", "minimum": 0, "maximum": 1 },
-        "labels": { "type": "array", "items": { "type": "string" } },
-        "error": { "type": "string" }
+        "detector": {
+          "type": "string",
+          "minLength": 1
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": "string"
+        }
       }
     }
   }

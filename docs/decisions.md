@@ -13,6 +13,7 @@ Choices the roadmap left to the builder, and the reasons for them.
 | Logging | `log/slog` text to stderr; audit records as JSON lines to stdout | Operators read logs; machines read audit records. Keeping them on separate streams means neither corrupts the other. |
 | Metrics | Prometheus client on a private registry | Standard scrape format; no global state in tests. |
 | Unicode | `golang.org/x/text/unicode/norm` | NFC normalisation. |
+| HTML | `golang.org/x/net/html` tokenizer | The HTML5 tokenizer in linear time: tags, attributes, bogus comments and entity-decoded attribute values come out exactly as a browser sees them. A hand-written parser missed several forms of hidden markup in review. |
 | Rate limiting | `golang.org/x/time/rate` | Token bucket per source. |
 
 ## Contract and classification
@@ -28,10 +29,16 @@ Choices the roadmap left to the builder, and the reasons for them.
   the agent can fetch or attacker-supplied extra keys. Generic sources default
   to `unmapped: untrusted` because the gate cannot know their schema, and
   treating unknown text as authored by an unknown person is the safe reading.
-- **Free-text names are authored.** Branch names, labels on a pull request
-  head, commit messages, file paths in review comments and the "from" side of
-  edits are typed by people and go under `untrusted`. Ids, numbers, logins,
-  URLs built by the provider and `author_association` are structural.
+- **Free-text names are authored.** Branch and tag names (pull request head
+  and push `ref`), commit messages, file paths in review comments and the
+  "from" side of edits are typed by people and go under `untrusted`. Ids,
+  numbers, logins, URLs built by the provider and `author_association` are
+  structural, and every structural string is still cleaned of hidden
+  characters. Commit authors are unverified, so commit messages always have
+  trust `unknown`.
+- **No authored text means trust `unknown`.** `min_trust` of an event with no
+  untrusted fields is `unknown`, so a stranger's star or fork never passes a
+  rule written for maintainers.
 - **Trust is per field**, and `min_trust` takes the lowest, so mixed-author
   events are judged by their least trusted part.
 
@@ -54,7 +61,10 @@ Choices the roadmap left to the builder, and the reasons for them.
 
 - **Replay detection uses two keys**: the provider's delivery id and a hash of
   the signed timestamp and body. A replay with a forged delivery id is caught
-  by the second.
+  by the second. The cost is that a sender without a signed timestamp cannot
+  send two byte-identical bodies within the dedupe window.
+- **Rate limits are per client address**, checked before the signature, so an
+  unsigned flood spends the flooder's budget, not the real sender's.
 - **Commit before acknowledging.** The decision, dedupe keys and outbox entry
   are written in one transaction before the sender gets 202. Storage failures
   answer 503 so the sender retries.
@@ -63,6 +73,8 @@ Choices the roadmap left to the builder, and the reasons for them.
   bounded. Backoff starts at 1 s and doubles to at most 5 min, varied by up to 10% either way.
   A 4xx other than 408, 425 and 429 is treated as a permanent refusal and goes
   to quarantine at once.
+- **A released event that fails delivery again goes back to held**, and an
+  outbox entry whose move to quarantine fails is rescheduled, never left due.
 - **Detector failure overrides only delivery.** With `on_error: quarantine`, a
   failed detector turns a deliver decision into quarantine; it never turns a
   drop into anything else.

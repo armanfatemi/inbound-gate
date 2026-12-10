@@ -53,7 +53,7 @@ func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 		rejectWith(http.StatusForbidden, "client address not in allow_ips")
 		return
 	}
-	if !src.limiter.Allow() {
+	if !g.limits.allow(id, in.RemoteIP, src.cfg.RateLimit.PerSecond, src.cfg.RateLimit.Burst, g.now()) {
 		w.Header().Set("Retry-After", "1")
 		rejectWith(http.StatusTooManyRequests, "rate limit exceeded")
 		return

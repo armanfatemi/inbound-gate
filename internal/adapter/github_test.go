@@ -211,7 +211,7 @@ func TestGitHubPushCommitAuthorsByIndex(t *testing.T) {
 	ev := adapt(t, src, ghRequest(t, "push", body))
 	want := map[string][2]string{
 		"commits[0].message": {"alice", "unknown"},
-		"commits[1].message": {"bob", "member"},
+		"commits[1].message": {"bob", "unknown"}, // trusted_users never applies: git authors are unverified
 		"commits[2].message": {"", "unknown"},
 	}
 	for name, w := range want {

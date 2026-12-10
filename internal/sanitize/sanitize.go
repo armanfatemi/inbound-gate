@@ -112,6 +112,16 @@ const maxRounds = 8
 func Clean(s string, o Options) Result {
 	c := counts{}
 
+	// Bound the work: text far beyond the limit is cut before cleaning.
+	// Cleaning only removes text, so a generous margin keeps the result the
+	// same for any realistic input.
+	preCut := 0
+	if o.MaxChars > 0 && len(s) > preCutFactor*o.MaxChars {
+		if n := utf8.RuneCountInString(s); n > preCutFactor*o.MaxChars {
+			s, preCut = truncate(s, preCutFactor*o.MaxChars)
+		}
+	}
+
 	if !utf8.ValidString(s) {
 		before := s
 		s = strings.ToValidUTF8(s, "\uFFFD")
@@ -130,13 +140,11 @@ func Clean(s string, o Options) Result {
 		s = next
 	}
 	if !converged {
-		n := strings.Count(s, "<") + strings.Count(s, ">")
-		s = strings.NewReplacer("<", "\u2039", ">", "\u203A").Replace(s)
-		c.add(KindBracketsEscaped, n)
-		s = pass(s, o, c)
+		s = neutralise(s, o, c)
 	}
 
-	truncated := false
+	truncated := preCut > 0
+	c.add(KindTruncated, preCut)
 	if o.MaxChars > 0 && utf8.RuneCountInString(s) > o.MaxChars {
 		cut, removed := truncate(s, o.MaxChars)
 		s = cut
@@ -146,6 +154,19 @@ func Clean(s string, o Options) Result {
 
 	return Result{Text: s, Modifications: c.list(), Truncated: truncated}
 }
+
+// neutralise is the last resort for text that never settles: every angle
+// bracket becomes a look-alike, so no markup can remain.
+func neutralise(s string, o Options, c counts) string {
+	n := strings.Count(s, "<") + strings.Count(s, ">")
+	s = strings.NewReplacer("<", "\u2039", ">", "\u203A").Replace(s)
+	c.add(KindBracketsEscaped, n)
+	return pass(s, o, c)
+}
+
+// preCutFactor: input longer than this many times MaxChars is cut before
+// cleaning.
+const preCutFactor = 4
 
 // pass runs every step once.
 func pass(s string, o Options, c counts) string {
@@ -191,3 +212,8 @@ func (c counts) list() []envelope.Modification {
 	sort.Slice(out, func(i, j int) bool { return rank[out[i].Kind] < rank[out[j].Kind] })
 	return out
 }
+
+// CharsOnly cleans text that is not markup: invalid UTF-8, normalisation
+// and hidden or control characters, with no HTML or Markdown handling. The
+// gate uses it for structural values.
+var CharsOnly = Options{Links: "keep", Images: "keep"}

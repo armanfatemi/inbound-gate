@@ -61,7 +61,8 @@ the gate's contract with you. The JSON Schema is
 | `source.verified` | `true` when the sender's signature was checked and matched. |
 | `source.delivery_id` | The provider's delivery id, when it sends one. |
 | `event.type` | Event type, for example `issues.opened` or `pull_request.synchronize`. |
-| `event.structural` | Provider-generated values, keyed by their path in the payload. |
+| `event.structural` | Provider-generated values, keyed by their path in the payload. Hidden characters are removed from them too. |
+| `event.modifications` | Present only when hidden characters were removed from a structural value: `{name, kind, count}` per value and kind. These count as hidden content in policy. |
 | `untrusted[].name` | Path of the field in the payload, for example `comment.body`. |
 | `untrusted[].author` | Who wrote it, and their trust level. |
 | `untrusted[].text` | The text after sanitizing. Empty when `redacted` is true. |

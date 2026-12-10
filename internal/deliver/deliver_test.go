@@ -181,3 +181,39 @@ func TestQuarantinedEnvelope(t *testing.T) {
 		t.Fatalf("%+v", e.Policy)
 	}
 }
+
+// Review finding 1: a released event that fails delivery again must go back
+// to held, not retry in a tight loop.
+func TestReleasedEventFailingAgainReturnsToQuarantine(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(400)
+	}))
+	defer srv.Close()
+	s := openStore(t)
+	ctx := context.Background()
+	queue(t, s, "e1", srv.URL)
+	d := &Deliverer{Store: s, MaxAttempts: 3, Audit: audit.New(false)}
+	if _, err := d.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Release(ctx, "e1", []byte(`{"released":true}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := d.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("agent called %d times, want 2", hits.Load())
+	}
+	q, err := s.GetQuarantine(ctx, "e1")
+	if err != nil || q.Status != store.StatusHeld || !strings.Contains(q.Reason, "HTTP 400") {
+		t.Fatalf("%+v %v", q, err)
+	}
+	if n, _ := s.OutboxDepth(ctx); n != 0 {
+		t.Fatalf("outbox %d", n)
+	}
+}

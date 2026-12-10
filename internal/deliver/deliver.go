@@ -147,6 +147,10 @@ func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) {
 		env, eventType := quarantinedEnvelope(it.Envelope, why)
 		if qerr := d.Store.FailToQuarantine(ctx, it.EnvelopeID, eventType, why, env, d.Now()); qerr != nil {
 			d.Log.Error("move to quarantine", "envelope_id", it.EnvelopeID, "error", qerr)
+			// Never leave it due now: that would spin. Try again later.
+			if rerr := d.Store.Retry(ctx, it.EnvelopeID, attempt, d.Now().Add(d.Backoff(attempt)), reason); rerr != nil {
+				d.Log.Error("schedule retry", "envelope_id", it.EnvelopeID, "error", rerr)
+			}
 			return
 		}
 		rec.Stage, rec.Reason, rec.Action = audit.StageDeliveryFailed, why, string(envelope.ActionQuarantine)

@@ -90,7 +90,7 @@ sources:
 |---|---|
 | `secret_env` / `secret_file` | Webhook secret. Required unless `insecure_allow_unsigned: true`, which logs a warning at start-up. |
 | `allow_ips` | Requests from other addresses get 403. |
-| `rate_limit` | Token bucket per source; over the limit gets 429 with `Retry-After`. |
+| `rate_limit` | Token bucket per source **and client address**, checked before the signature, so unsigned floods from one address do not use up the real sender's budget. Over the limit gets 429 with `Retry-After`. Behind a proxy, set `server.trusted_proxies` or every request shares the proxy's budget. |
 
 ### GitHub sources
 
@@ -101,6 +101,11 @@ payload's `action`, e.g. `issues.opened`) and delivery id
 `pull_request_review_comment`, `discussion`, `discussion_comment` and `push`
 are written by people, and who wrote each. Other events keep only common
 structural fields (repository, sender, action).
+
+For `push` events, `ref` and `base_ref` (branch and tag names) and commit
+messages are authored text with trust `unknown`: git authors are not
+verified, so `trusted_users` does not apply to them. Route pushes by
+`event.type` and `sender` instead of by trust.
 
 Trust comes from GitHub's `author_association`: `OWNER` → owner, `MEMBER` →
 member, `COLLABORATOR` → collaborator, `CONTRIBUTOR` → contributor,
@@ -128,8 +133,9 @@ For any sender that signs JSON with an HMAC.
       prefix: "sha256="             # stripped before comparing
       encoding: hex                 # hex or base64
       algorithm: sha256             # sha256, sha512 or sha1
-      timestamp_header: X-Timestamp # optional; enables replay window
-      signed_payload: "{timestamp}.{body}"  # default "{body}", or this when a timestamp header is set
+      timestamp_header: X-Timestamp # optional; enables the replay window
+      signed_payload: "{timestamp}.{body}"  # default "{body}", or this when a timestamp header is set;
+                                            # with timestamp_header it must include {timestamp}
       tolerance: 5m
     event_type: {path: type}        # or {header: X-Event} or {value: ticket}
     delivery_id: {header: X-Request-Id}  # or {path: id}
@@ -147,6 +153,12 @@ For any sender that signs JSON with an HMAC.
         class: structural
     unmapped: untrusted             # default for generic: every other string is untrusted, author unknown
 ```
+
+Replay protection remembers each event by its delivery id and by a hash of
+the signed timestamp and body for `storage.dedupe_window`. A sender that signs
+no timestamp cannot be told apart from a replay when it sends a byte-identical
+body twice, so the second is treated as a duplicate; have such senders sign a
+timestamp or include an event id in the body.
 
 Paths use dots and `[*]` for every element of a list. In an authored field
 with `[*]`, `author_path` and `trust_path` are read from the same element.
@@ -206,9 +218,9 @@ Variables available in `when`:
 | `event.structural` | map | Provider-generated values by path, e.g. `event.structural["repository.full_name"]` |
 | `sender` | string | `event.structural["sender.login"]`, or `""` |
 | `fields` | list | Each: `name`, `pattern` (name with `[*]`), `author`, `trust`, `text`, `truncated`, `modifications` (map kind → count) |
-| `min_trust` | string | Lowest trust among fields; `owner` when there are none |
+| `min_trust` | string | Lowest trust among fields; `unknown` when there are none, so events without authored text (stars, forks, unknown event types) never pass a trust rule |
 | `has_untrusted` | bool | Any authored fields at all |
-| `sanitize` | map | Total count per modification kind, e.g. `sanitize.html_comments_removed > 0` |
+| `sanitize` | map | Total count per modification kind across fields and structural values, e.g. `sanitize.html_comments_removed > 0` |
 | `hidden_content` | bool | Any removal of text a reader could not see |
 | `detectors` | map | Per detector: `score`, `labels`, `error`, `failed` |
 | `size` | int | Body size in bytes |

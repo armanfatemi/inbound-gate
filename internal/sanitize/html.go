@@ -2,7 +2,11 @@ package sanitize
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
+
+	"golang.org/x/net/html"
 )
 
 // Elements removed with their content because they execute, style or embed
@@ -14,29 +18,50 @@ var activeElements = map[string]bool{
 	"noembed": true, "noframes": true, "xmp": true, "plaintext": true,
 }
 
-// Elements whose content is raw text: no nested tags, ends at the first
-// closing tag.
-var rawTextElements = map[string]bool{
-	"script": true, "style": true, "iframe": true, "noscript": true, "title": true,
-	"textarea": true, "xmp": true, "noembed": true, "noframes": true, "plaintext": true,
-}
-
 var voidElements = map[string]bool{
 	"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
 	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true, "param": true,
 }
 
 var (
-	reHiddenAttr  = regexp.MustCompile(`(?i)(?:^|\s)(?:hidden(?:\s|=|/|$)|aria-hidden\s*=\s*["']?true|type\s*=\s*["']?hidden)`)
-	reStyleAttr   = regexp.MustCompile(`(?i)\bstyle\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
 	reHiddenStyle = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|font-size\s*:\s*0+(?:\.0+)?(?:px|pt|em|rem|%)?\s*(?:;|$|!|"|')|opacity\s*:\s*0+(?:\.0+)?\s*(?:;|$|!|"|')|color\s*:\s*transparent|(?:^|[;"'\s])(?:max-)?(?:width|height)\s*:\s*0+(?:px)?\s*(?:;|$|!|"|')|clip-path\s*:\s*inset\(\s*(?:50|100)%`)
-	reEventAttr   = regexp.MustCompile(`(?i)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
-	reScriptURL   = regexp.MustCompile(`(?i)\s+(?:href|src|action|formaction|xlink:href|data)\s*=\s*(?:"\s*(?:javascript|vbscript|data):[^"]*"|'\s*(?:javascript|vbscript|data):[^']*'|(?:javascript|vbscript|data):[^\s>]*)`)
 )
 
 func cleanHTML(s string, c counts) string {
+	s = removeProcessingInstructions(s, c)
 	s = removeComments(s, c)
 	return removeElements(s, c)
+}
+
+// removeProcessingInstructions removes "<?...?>". Markdown renderers hide
+// everything up to "?>" and browsers up to the first ">"; the longer span
+// is removed so neither shows less than the agent reads. Unterminated, it
+// hides the rest.
+func removeProcessingInstructions(s string, c counts) string {
+	if !strings.Contains(s, "<?") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for {
+		k := strings.Index(s, "<?")
+		if k < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:k])
+		c.add(KindHTMLComment, 1)
+		rest := s[k+2:]
+		end := strings.Index(rest, "?>")
+		if end >= 0 {
+			end += 2
+		} else if end = strings.IndexByte(rest, '>'); end >= 0 {
+			end++
+		} else {
+			return b.String()
+		}
+		s = rest[end:]
+	}
 }
 
 // removeComments removes <!-- ... -->, abruptly closed <!--> and <!--->,
@@ -109,162 +134,196 @@ func removeComments(s string, c counts) string {
 	}
 }
 
-// tag is a parsed start tag.
-type tag struct {
-	start, end int // byte offsets of '<' and just after '>'
-	name       string
-	attrs      string
-	selfClose  bool
-}
-
-// parseTag reads a start tag at s[i] == '<'. ok is false if s[i:] is not
-// a well-formed start tag.
-func parseTag(s string, i int) (t tag, ok bool) {
-	j := i + 1
-	if j >= len(s) || !isLetter(s[j]) {
-		return t, false
+// removeElements tokenizes s the way a browser does (golang.org/x/net/html
+// implements the HTML5 tokenizer, in linear time) and drops active
+// elements, hidden elements with their content, comments the tokenizer
+// finds (bogus comments such as "<!x>" and "</ x>", and doctypes), event
+// handler attributes and script URLs. Text and kept tags are copied
+// byte for byte. A tag left unfinished at the end of s is kept as text:
+// Markdown renderers show "if x<y then" as written.
+func removeElements(s string, c counts) string {
+	if !strings.Contains(s, "<") {
+		return s
 	}
-	k := j
-	for k < len(s) && (isLetter(s[k]) || isDigit(s[k]) || s[k] == '-') {
-		k++
-	}
-	name := strings.ToLower(s[j:k])
-	if k < len(s) && s[k] != '>' && s[k] != '/' && !isSpace(s[k]) {
-		return t, false // for example <https://...> or <a:b>
-	}
-	// Find the closing '>' outside quotes.
-	var quote byte
-	for p := k; p < len(s); p++ {
-		ch := s[p]
-		switch {
-		case quote != 0:
-			if ch == quote {
-				quote = 0
+	z := html.NewTokenizer(strings.NewReader(s))
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	skip, depth := "", 0 // element whose content is being removed
+	for {
+		tt := z.Next()
+		start := pos
+		if tt == html.ErrorToken {
+			if skip == "" && start < len(s) {
+				b.WriteString(s[start:])
 			}
-		case ch == '"' || ch == '\'':
-			quote = ch
-		case ch == '>':
-			attrs := s[k:p]
-			self := strings.HasSuffix(strings.TrimSpace(attrs), "/")
-			return tag{start: i, end: p + 1, name: name, attrs: attrs, selfClose: self}, true
-		case ch == '<':
-			return t, false
+			return b.String()
 		}
-	}
-	return t, false
-}
-
-// elementEnd returns the offset just after the element that starts with t,
-// including its closing tag. An unclosed element runs to the end of s.
-// lower must be an ASCII-lowercased copy of s with identical byte offsets.
-func elementEnd(s, lower string, t tag) int {
-	if t.selfClose || voidElements[t.name] {
-		return t.end
-	}
-	open, closeTag := "<"+t.name, "</"+t.name
-	depth := 1
-	p := t.end
-	for p < len(s) {
-		nc := strings.Index(lower[p:], closeTag)
-		if nc < 0 {
-			return len(s)
-		}
-		nc += p
-		if !rawTextElements[t.name] {
-			if no := strings.Index(lower[p:nc], open); no >= 0 {
-				at := p + no
-				if after := at + len(open); after < len(s) && (s[after] == '>' || isSpace(s[after]) || s[after] == '/') {
+		raw := z.Raw()
+		pos += len(raw)
+		switch tt {
+		case html.TextToken:
+			if skip == "" {
+				b.Write(raw)
+			}
+		case html.CommentToken, html.DoctypeToken:
+			if skip == "" {
+				c.add(KindHTMLComment, 1)
+			}
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			if skip == "" {
+				b.Write(raw)
+			} else if string(name) == skip {
+				if depth--; depth == 0 {
+					skip = ""
+				}
+			}
+		case html.StartTagToken, html.SelfClosingTagToken:
+			nameB, hasAttr := z.TagName()
+			name := string(nameB)
+			if skip != "" {
+				if name == skip && tt == html.StartTagToken && !voidElements[name] {
 					depth++
 				}
-				p = at + len(open)
 				continue
 			}
-		}
-		depth--
-		gt := strings.IndexByte(s[nc:], '>')
-		if gt < 0 {
-			return len(s)
-		}
-		p = nc + gt + 1
-		if depth == 0 {
-			return p
+			var attrs []html.Attribute
+			for hasAttr {
+				var k, v []byte
+				k, v, hasAttr = z.TagAttr()
+				attrs = append(attrs, html.Attribute{Key: string(k), Val: string(v)})
+			}
+			remove := false
+			switch {
+			case activeElements[name]:
+				c.add(KindActiveHTML, 1)
+				remove = true
+			case hiddenAttrs(attrs):
+				c.add(KindHiddenHTML, 1)
+				remove = true
+			}
+			if remove {
+				if tt == html.StartTagToken && !voidElements[name] {
+					skip, depth = name, 1
+				}
+				continue
+			}
+			kept, stripped := stripActiveAttrs(attrs)
+			if stripped == 0 {
+				b.Write(raw)
+				continue
+			}
+			c.add(KindActiveHTML, stripped)
+			b.WriteString("<" + name)
+			for _, a := range kept {
+				b.WriteString(" " + a.Key + `="` + html.EscapeString(a.Val) + `"`)
+			}
+			if tt == html.SelfClosingTagToken {
+				b.WriteString("/")
+			}
+			b.WriteString(">")
 		}
 	}
-	return len(s)
 }
 
-func isHidden(attrs string) bool {
-	if reHiddenAttr.MatchString(attrs) {
-		return true
-	}
-	for _, m := range reStyleAttr.FindAllStringSubmatch(attrs, -1) {
-		if reHiddenStyle.MatchString(m[1]) {
+func hiddenAttrs(attrs []html.Attribute) bool {
+	for _, a := range attrs {
+		switch a.Key {
+		case "hidden":
 			return true
+		case "aria-hidden":
+			if strings.EqualFold(strings.TrimSpace(a.Val), "true") {
+				return true
+			}
+		case "type":
+			if strings.EqualFold(strings.TrimSpace(a.Val), "hidden") {
+				return true
+			}
+		case "style":
+			if reHiddenStyle.MatchString(normalizeCSS(a.Val)) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func removeElements(s string, c counts) string {
-	if !strings.Contains(s, "<") {
-		return s
-	}
-	lower := asciiLower(s)
-	var b strings.Builder
-	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		lt := strings.IndexByte(s[i:], '<')
-		if lt < 0 {
-			b.WriteString(s[i:])
-			break
-		}
-		lt += i
-		b.WriteString(s[i:lt])
-		t, ok := parseTag(s, lt)
-		if !ok {
-			b.WriteByte('<')
-			i = lt + 1
+var scriptURLAttrs = map[string]bool{"href": true, "src": true, "action": true, "formaction": true, "xlink:href": true, "data": true, "srcdoc": true}
+
+// stripActiveAttrs drops event handlers and script URLs. Attribute values
+// arrive entity-decoded, so "jav&#x61;script:" is caught.
+func stripActiveAttrs(attrs []html.Attribute) ([]html.Attribute, int) {
+	kept, n := attrs[:0:0], 0
+	for _, a := range attrs {
+		if strings.HasPrefix(a.Key, "on") || (scriptURLAttrs[a.Key] && isScriptURL(a.Val)) {
+			n++
 			continue
 		}
-		switch {
-		case activeElements[t.name]:
-			c.add(KindActiveHTML, 1)
-			i = elementEnd(s, lower, t)
-		case isHidden(t.attrs):
-			c.add(KindHiddenHTML, 1)
-			i = elementEnd(s, lower, t)
-		default:
-			attrs := t.attrs
-			if stripped := reEventAttr.ReplaceAllString(attrs, ""); stripped != attrs {
-				c.add(KindActiveHTML, len(reEventAttr.FindAllString(attrs, -1)))
-				attrs = stripped
-			}
-			if stripped := reScriptURL.ReplaceAllString(attrs, ""); stripped != attrs {
-				c.add(KindActiveHTML, len(reScriptURL.FindAllString(attrs, -1)))
-				attrs = stripped
-			}
-			b.WriteString(s[t.start : t.start+1+len(t.name)])
-			b.WriteString(attrs)
-			b.WriteByte('>')
-			i = t.end
+		kept = append(kept, a)
+	}
+	return kept, n
+}
+
+func isScriptURL(v string) bool {
+	// Browsers ignore whitespace and control characters inside the scheme.
+	var b strings.Builder
+	for _, r := range v {
+		if r > ' ' {
+			b.WriteRune(r)
 		}
+	}
+	u := strings.ToLower(b.String())
+	return strings.HasPrefix(u, "javascript:") || strings.HasPrefix(u, "vbscript:") || strings.HasPrefix(u, "data:")
+}
+
+// normalizeCSS removes comments and decodes escapes (\6e, \n) so that
+// "display:/**/\6e one" reads as "display:none".
+func normalizeCSS(v string) string {
+	for {
+		i := strings.Index(v, "/*")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(v[i+2:], "*/")
+		if j < 0 {
+			v = v[:i]
+			break
+		}
+		v = v[:i] + v[i+2+j+2:]
+	}
+	if !strings.Contains(v, "\\") {
+		return v
+	}
+	var b strings.Builder
+	for i := 0; i < len(v); i++ {
+		if v[i] != '\\' || i+1 >= len(v) {
+			b.WriteByte(v[i])
+			continue
+		}
+		j := i + 1
+		for j < len(v) && j < i+7 && isHex(v[j]) {
+			j++
+		}
+		if j == i+1 { // \x for a non-hex x is x
+			b.WriteByte(v[j])
+			i = j
+			continue
+		}
+		n, _ := strconv.ParseUint(v[i+1:j], 16, 32)
+		if n == 0 || n > unicode.MaxRune {
+			n = 0xFFFD
+		}
+		b.WriteRune(rune(n))
+		if j < len(v) && isSpace(v[j]) {
+			j++ // one whitespace ends an escape
+		}
+		i = j - 1
 	}
 	return b.String()
 }
 
-// asciiLower lowercases ASCII letters only, so byte offsets are preserved
-// (strings.ToLower can change the length of some non-ASCII text).
-func asciiLower(s string) string {
-	b := []byte(s)
-	for i, ch := range b {
-		if ch >= 'A' && ch <= 'Z' {
-			b[i] = ch + 32
-		}
-	}
-	return string(b)
-}
+func isHex(b byte) bool { return isDigit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
 
-func isLetter(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
-func isDigit(b byte) bool  { return b >= '0' && b <= '9' }
-func isSpace(b byte) bool  { return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' }
+func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+func isSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' }

@@ -9,6 +9,7 @@ package jsonpath
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -175,12 +176,8 @@ func sortedKeys(m map[string]any) []string {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	// Insertion sort keeps this dependency-free; maps here are small.
-	for i := 1; i < len(keys); i++ {
-		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
-			keys[j], keys[j-1] = keys[j-1], keys[j]
-		}
-	}
+	// Keys come from the payload, so their number is attacker-chosen.
+	sort.Strings(keys)
 	return keys
 }
 

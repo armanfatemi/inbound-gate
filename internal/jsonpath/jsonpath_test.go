@@ -2,8 +2,10 @@ package jsonpath
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func doc(t *testing.T, s string) any {
@@ -88,5 +90,18 @@ func TestGeneralize(t *testing.T) {
 		if got := Generalize(in); got != want {
 			t.Errorf("%s: got %s want %s", in, got, want)
 		}
+	}
+}
+
+func TestLeavesManyKeysIsFast(t *testing.T) {
+	m := map[string]any{}
+	for i := 0; i < 80_000; i++ {
+		m[fmt.Sprintf("k%06d", 80_000-i)] = "v"
+	}
+	start := time.Now()
+	n := 0
+	Leaves(m, func(string, any) { n++ })
+	if n != 80_000 || time.Since(start) > time.Second {
+		t.Fatalf("%d leaves in %v", n, time.Since(start))
 	}
 }

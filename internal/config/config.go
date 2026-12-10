@@ -542,6 +542,9 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 		if strings.Contains(sig.SignedPayload, "{timestamp}") && sig.TimestampHeader == "" {
 			errs.add("%s: signature.signed_payload uses {timestamp} but timestamp_header is not set", where)
 		}
+		if sig.TimestampHeader != "" && !strings.Contains(sig.SignedPayload, "{timestamp}") {
+			errs.add("%s: signature.timestamp_header is set but signed_payload does not include {timestamp}, so the timestamp is not signed and anyone could change it; add {timestamp} to signed_payload or remove timestamp_header", where)
+		}
 		if src.GitHub.TrustedUsers != nil || src.GitHub.ExtraStructural != nil {
 			errs.add("%s: the github block only applies to github sources", where)
 		}

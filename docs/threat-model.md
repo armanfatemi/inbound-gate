@@ -36,13 +36,13 @@ the agent at all.
 | Threat | How |
 |---|---|
 | Forged events | Each source's HMAC signature is checked before the body is parsed. Unsigned sources must be marked `insecure_allow_unsigned`, and the gate warns at start-up. |
-| Replays | Deduplication on the provider's delivery id **and** on a hash of the signed timestamp and body, so a captured delivery sent again with a new delivery id is still caught. Sources with a signed timestamp also reject anything outside `tolerance`. |
+| Replays | Deduplication on the provider's delivery id **and** on a hash of the signed timestamp and body, so a captured delivery sent again with a new delivery id is still caught. Sources with a signed timestamp also reject anything outside `tolerance`; the config refuses a timestamp header that is not part of the signed payload. |
 | Tampering in transit (source to gate) | The signature covers the whole body. |
 | Tampering in transit (gate to agent) | The envelope is signed with your delivery secret; consumers verify it. Use HTTPS for remote agents: the signature does not encrypt. |
 | Oversized and malformed bodies | Rejected with 413 or 400 before parsing; never partially parsed. |
-| Floods from one source | Per-source rate limits (429) and IP allow-lists (403). |
+| Floods | Rate limits per source and client address, checked before the signature (429), and IP allow-lists (403). Cleaning work per field is bounded, and HTML is tokenized in linear time. |
 | Text a human cannot see | HTML comments, hidden elements, invisible and bidirectional Unicode, tag characters, variation-selector runs, chat-template role tokens and hidden Markdown are removed, and each removal is reported in the envelope's `modifications`. The starter policy quarantines any event where this happened. |
-| Authored text posing as metadata | Adapters split each payload into `event.structural` (values the provider generated, such as numbers, ids and logins) and `untrusted` (anything a person typed, including issue titles, branch names, commit messages and label-like free text). Unknown GitHub fields are dropped. |
+| Authored text posing as metadata | Adapters split each payload into `event.structural` (values the provider generated, such as numbers, ids and logins) and `untrusted` (anything a person typed, including issue titles, branch names and commit messages). Hidden characters are removed from structural values as well, and reported. Unknown GitHub fields are dropped. |
 | Trust confusion | Each field carries its own author and trust. `min_trust` is the lowest trust among all fields, so a maintainer's text never lends trust to an outsider's comment on it. |
 | Unreviewed events | Anything no rule matches goes to quarantine (`policy.default: quarantine`). Errors while evaluating a rule also quarantine. |
 | Lost events | Decisions are committed to SQLite before the sender gets 202; delivery is retried with backoff and failed deliveries land in quarantine. |
@@ -65,6 +65,13 @@ modelled on published attacks, and runs in CI.
   through the gate. The `edited-after-trigger` fixture shows the gap: the
   envelope carries the text at the time of the event; the agent must work from
   the envelope, not re-fetch.
+- **Replays of GitHub deliveries older than `dedupe_window`.** GitHub signs
+  no timestamp, so a captured delivery replayed after its dedupe keys expire
+  (72 hours by default) is accepted as new. Raise `storage.dedupe_window` if
+  that matters; the cost is a larger database.
+- **Label-like names chosen by maintainers.** Label and discussion category
+  names stay structural because only people with triage rights create them;
+  they are cleaned of hidden characters but not otherwise checked.
 - **A compromised or malicious source.** If the provider itself, or someone
   holding the webhook secret, sends a crafted payload with valid signatures,
   structural values can lie. Trust comes from the provider's own fields (for

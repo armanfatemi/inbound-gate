@@ -323,3 +323,12 @@ func TestSingleProblemMessage(t *testing.T) {
 		t.Fatal(e.Error())
 	}
 }
+
+func TestUnsignedTimestampIsRejected(t *testing.T) {
+	cfg := "deliver: {url: \"http://a\", secret_env: X}\nsources:\n" +
+		`  - {id: a, kind: generic, secret_env: X, signature: {header: S, timestamp_header: T, signed_payload: "{body}"}}`
+	if _, err := Parse([]byte(cfg), func(string) string { return "s" }); err == nil ||
+		!strings.Contains(err.Error(), "timestamp_header is set but signed_payload does not include {timestamp}") {
+		t.Fatalf("%v", err)
+	}
+}
