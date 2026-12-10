@@ -156,7 +156,7 @@ function requestPanel(d) {
       row("Received", h("span", { title: exact(d.received_at) }, ago(d.received_at)))));
 }
 
-async function act(kind, d, ctx, reload) {
+async function act(kind, d, reload) {
   const releasing = kind === "release";
   const ok = await confirm({
     title: releasing ? "Release this event?" : "Drop this event?",
@@ -184,8 +184,8 @@ function heldCallout(d, ctx, reload) {
     h("div", { class: "body" }, h("b", {}, "Held in quarantine"), h("p", { title: q.reason }, reason(q.reason) || "Waiting for review."),
       ctx.meta.can_write ? null : h("p", {}, "This UI is read-only. Release it with ", h("code", {}, `gate quarantine release ${d.envelope_id}`), ", or set server.admin_token_env to act from here.")),
     ctx.meta.can_write ? h("div", { class: "actions" },
-      h("button", { class: "btn danger", type: "button", onClick: () => act("drop", d, ctx, reload) }, icon("drop", 14), "Drop"),
-      h("button", { class: "btn release", type: "button", onClick: () => act("release", d, ctx, reload) }, icon("release", 14), "Release")) : null);
+      h("button", { class: "btn danger", type: "button", onClick: () => act("drop", d, reload) }, icon("drop", 14), "Drop"),
+      h("button", { class: "btn release", type: "button", onClick: () => act("release", d, reload) }, icon("release", 14), "Release")) : null);
 }
 
 function rejectedCallout(d) {

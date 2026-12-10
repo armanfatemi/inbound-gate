@@ -45,7 +45,7 @@ export function stackedBars(container, { buckets, series, bucketSeconds }) {
     for (let i = 0; i < n; i += every) {
       svg.append(s("text", { class: "axis-label", x: left + slot * i + slot / 2, y: H - 6, "text-anchor": "middle" }, label(buckets[i].start)));
     }
-    buckets.forEach((b, i) => {
+    buckets.forEach((_, i) => {
       const x = left + slot * i + (slot - bw) / 2;
       let acc = 0;
       values[i].forEach((v, j) => {
