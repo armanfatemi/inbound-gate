@@ -1,0 +1,70 @@
+package audit
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/armanfatemi/inbound-gate/envelope"
+)
+
+type failing struct{}
+
+func (failing) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestLogWritesJSONLines(t *testing.T) {
+	var a, b bytes.Buffer
+	l := New(false, failing{}, &a, &b)
+	l.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	l.Log(Record{Stage: StageRejected, Source: "gh", Reason: "bad signature", HTTPStatus: 401})
+	l.Log(Record{Stage: StageDecided, Time: time.Unix(1, 0)})
+	if a.String() != b.String() {
+		t.Fatal("all writers get the same lines")
+	}
+	lines := strings.Split(strings.TrimSpace(a.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("want 2 lines, got %d", len(lines))
+	}
+	var r Record
+	if err := json.Unmarshal([]byte(lines[0]), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Stage != StageRejected || r.HTTPStatus != 401 || r.Time.Unix() != 1_800_000_000 {
+		t.Fatalf("record wrong: %+v", r)
+	}
+	var nilLogger *Logger
+	nilLogger.Log(Record{}) // must not panic
+}
+
+func TestFieldsOmitTextUnlessAsked(t *testing.T) {
+	fs := []envelope.Field{{Name: "issue.body", Author: envelope.Author{ID: "u", Trust: envelope.TrustExternal}, Text: "secret text", OriginalSHA256: "h"}}
+	if got := Fields(fs, false); got[0].Text != "" || got[0].Author != "u" || got[0].Trust != envelope.TrustExternal {
+		t.Fatalf("got %+v", got)
+	}
+	if got := Fields(fs, true); got[0].Text != "secret text" {
+		t.Fatal("include_content should add text")
+	}
+	var buf bytes.Buffer
+	New(false, &buf).Log(Record{Stage: StageDecided, Fields: Fields(fs, false)})
+	if strings.Contains(buf.String(), "secret text") {
+		t.Fatal("payload text leaked into the audit log")
+	}
+}
+
+func TestMetricsHandler(t *testing.T) {
+	m := NewMetrics()
+	m.Requests.WithLabelValues("gh", "accepted").Inc()
+	m.Outbox.Set(3)
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body := rec.Body.String()
+	for _, want := range []string{`gate_requests_total{outcome="accepted",source="gh"} 1`, "gate_outbox_depth 3", "go_goroutines"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics missing %q", want)
+		}
+	}
+}

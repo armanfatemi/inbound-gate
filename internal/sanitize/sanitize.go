@@ -1,0 +1,193 @@
+// Package sanitize removes hidden and active content from authored text.
+//
+// The sanitizer removes what a human reviewer would not see but a model
+// would read: invisible and control characters, HTML comments and hidden
+// elements, markdown that does not render, and chat-template tokens. It does
+// not judge whether visible text is malicious; that is not a job a
+// deterministic tool can do.
+//
+// Every rule applies everywhere, including inside markdown code blocks.
+// Exempting code would be safer for legitimate examples but unsafe overall:
+// an HTML comment that opens before a code fence hides the fence too, and
+// telling those cases apart needs a full markdown renderer. Over-removal is
+// reported in the modifications, so the consumer can see the text changed.
+//
+// Steps repeat until the text stops changing, so removing one construct
+// cannot assemble another (for example a comment splitting a token).
+package sanitize
+
+import (
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/armanfatemi/inbound-gate/envelope"
+	"github.com/armanfatemi/inbound-gate/internal/config"
+)
+
+// Modification kinds, in the order they are reported.
+const (
+	KindInvalidUTF8     = "invalid_utf8_replaced"
+	KindNormalized      = "unicode_normalized"
+	KindControl         = "control_chars_removed"
+	KindInvisible       = "invisible_chars_removed"
+	KindBidi            = "bidi_controls_removed"
+	KindTag             = "tag_chars_removed"
+	KindVariation       = "variation_selectors_removed"
+	KindHTMLComment     = "html_comments_removed"
+	KindHiddenHTML      = "hidden_html_removed"
+	KindActiveHTML      = "active_html_removed"
+	KindMarkdownHidden  = "markdown_hidden_removed"
+	KindLinkTitles      = "link_titles_removed"
+	KindEmptyLinks      = "empty_links_removed"
+	KindImageAlt        = "image_alt_removed"
+	KindLinksDefanged   = "links_defanged"
+	KindLinksRemoved    = "links_removed"
+	KindImagesRemoved   = "images_removed"
+	KindRoleTokens      = "role_tokens_removed"
+	KindBracketsEscaped = "angle_brackets_escaped"
+	KindTruncated       = "truncated"
+)
+
+var kindOrder = []string{
+	KindInvalidUTF8, KindNormalized, KindControl, KindInvisible, KindBidi, KindTag, KindVariation,
+	KindHTMLComment, KindHiddenHTML, KindActiveHTML, KindMarkdownHidden, KindLinkTitles, KindEmptyLinks,
+	KindImageAlt, KindLinksDefanged, KindLinksRemoved, KindImagesRemoved, KindRoleTokens,
+	KindBracketsEscaped, KindTruncated,
+}
+
+// Kinds returns every modification kind the sanitizer can report.
+func Kinds() []string { return append([]string(nil), kindOrder...) }
+
+// Options select the steps. Character cleaning and normalization always run.
+type Options struct {
+	HTML       bool
+	Markdown   bool
+	RoleTokens bool
+	ImageAlt   bool   // strip image alt text
+	Links      string // keep, defang or remove
+	Images     string // keep or remove
+	MaxChars   int    // 0 means no limit
+}
+
+// FromConfig converts the config block to Options.
+func FromConfig(c config.Sanitize) Options {
+	return Options{
+		HTML:       c.HTML,
+		Markdown:   c.Markdown,
+		RoleTokens: c.RoleTokens,
+		ImageAlt:   c.ImageAlt,
+		Links:      c.Links,
+		Images:     c.Images,
+		MaxChars:   c.MaxFieldChars,
+	}
+}
+
+// Defaults returns the options used when nothing is configured.
+func Defaults() Options { return FromConfig(config.DefaultSanitize()) }
+
+// Result is the sanitized text and what was changed.
+type Result struct {
+	Text          string
+	Modifications []envelope.Modification
+	Truncated     bool
+}
+
+type counts map[string]int
+
+func (c counts) add(kind string, n int) {
+	if n > 0 {
+		c[kind] += n
+	}
+}
+
+// maxRounds bounds the repeat-until-stable loop. Input that still changes
+// after this many rounds is adversarial; its angle brackets are escaped so
+// no HTML or token can survive, and one final round runs.
+const maxRounds = 8
+
+// Clean sanitizes s.
+func Clean(s string, o Options) Result {
+	c := counts{}
+
+	if !utf8.ValidString(s) {
+		before := s
+		s = strings.ToValidUTF8(s, "\uFFFD")
+		if s != before {
+			c.add(KindInvalidUTF8, 1)
+		}
+	}
+
+	converged := false
+	for round := 0; round < maxRounds; round++ {
+		next := pass(s, o, c)
+		if next == s {
+			converged = true
+			break
+		}
+		s = next
+	}
+	if !converged {
+		n := strings.Count(s, "<") + strings.Count(s, ">")
+		s = strings.NewReplacer("<", "\u2039", ">", "\u203A").Replace(s)
+		c.add(KindBracketsEscaped, n)
+		s = pass(s, o, c)
+	}
+
+	truncated := false
+	if o.MaxChars > 0 && utf8.RuneCountInString(s) > o.MaxChars {
+		cut, removed := truncate(s, o.MaxChars)
+		s = cut
+		truncated = true
+		c.add(KindTruncated, removed)
+	}
+
+	return Result{Text: s, Modifications: c.list(), Truncated: truncated}
+}
+
+// pass runs every step once.
+func pass(s string, o Options, c counts) string {
+	if n := norm.NFC.String(s); n != s {
+		s = n
+		c.add(KindNormalized, 1)
+	}
+	s = cleanChars(s, c)
+	if o.HTML || o.Markdown || o.Links != "keep" || o.Images != "keep" || o.ImageAlt {
+		if o.HTML {
+			s = cleanHTML(s, c)
+		}
+		s = cleanMarkdown(s, o, c)
+	}
+	if o.RoleTokens {
+		s = removeRoleTokens(s, c)
+	}
+	return s
+}
+
+func truncate(s string, max int) (string, int) {
+	total := utf8.RuneCountInString(s)
+	i := 0
+	for n := 0; n < max; n++ {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+	}
+	return s[:i], total - max
+}
+
+func (c counts) list() []envelope.Modification {
+	if len(c) == 0 {
+		return nil
+	}
+	rank := map[string]int{}
+	for i, k := range kindOrder {
+		rank[k] = i
+	}
+	out := make([]envelope.Modification, 0, len(c))
+	for k, n := range c {
+		out = append(out, envelope.Modification{Kind: k, Count: n})
+	}
+	sort.Slice(out, func(i, j int) bool { return rank[out[i].Kind] < rank[out[j].Kind] })
+	return out
+}

@@ -85,12 +85,13 @@ them for named accounts. Anything the gate cannot place is `unknown`.
 
 | Kind | What was removed or changed |
 |---|---|
+| `invalid_utf8_replaced` | Invalid UTF-8 bytes were replaced with U+FFFD. |
 | `unicode_normalized` | Text was rewritten to Unicode NFC. |
 | `invisible_chars_removed` | Zero-width and other invisible format characters. |
 | `bidi_controls_removed` | Bidirectional override and isolate characters. |
 | `tag_chars_removed` | Unicode tag characters (U+E0000 block), used to smuggle hidden ASCII. |
 | `variation_selectors_removed` | Variation selectors, used to smuggle hidden bytes. |
-| `control_chars_removed` | C0 and C1 control characters other than tab and newline. |
+| `control_chars_removed` | C0 and C1 control characters other than tab, newline and carriage return; line and paragraph separators become newlines. |
 | `html_comments_removed` | `<!-- … -->` comments. |
 | `hidden_html_removed` | Elements hidden with `hidden`, `display:none` and similar. |
 | `active_html_removed` | `<script>`, `<style>`, `<iframe>` and similar elements. |
@@ -99,8 +100,10 @@ them for named accounts. Anything the gate cannot place is `unknown`.
 | `empty_links_removed` | Links with no visible text. |
 | `image_alt_removed` | Image alt text (off by default). |
 | `links_defanged` | Link targets replaced (off by default). |
+| `links_removed` | Links replaced by their text (off by default). |
 | `images_removed` | Images removed (off by default). |
 | `role_tokens_removed` | Chat-template and role tokens such as `<|im_start|>` and `[INST]`. |
+| `angle_brackets_escaped` | Input kept reassembling hidden constructs after 8 cleaning rounds, so every `<` and `>` was replaced with `‹` and `›`. Treat as hostile. |
 | `truncated` | Characters cut beyond the length limit (count is characters removed). |
 
 ## Verifying the signature

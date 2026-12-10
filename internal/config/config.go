@@ -1,0 +1,678 @@
+// Package config loads and validates the gate's YAML configuration.
+//
+// Loading is strict: unknown keys are errors, every problem is reported at
+// once with its location, and secrets are resolved from the environment or
+// files at load time so a misconfigured gate fails at start-up rather than on
+// the first webhook.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config is the whole gate configuration.
+type Config struct {
+	Server    Server     `yaml:"server"`
+	Storage   Storage    `yaml:"storage"`
+	Deliver   Deliver    `yaml:"deliver"`
+	Audit     Audit      `yaml:"audit"`
+	Sanitize  Sanitize   `yaml:"-"`
+	Sources   []Source   `yaml:"sources"`
+	Detectors []Detector `yaml:"detectors"`
+	Policy    Policy     `yaml:"policy"`
+
+	SanitizeRaw yaml.Node `yaml:"sanitize"`
+
+	// Path is the file the config was loaded from, for messages.
+	Path string `yaml:"-"`
+}
+
+// Server configures the HTTP listeners.
+type Server struct {
+	Listen         string   `yaml:"listen"`
+	AdminListen    string   `yaml:"admin_listen"`
+	MaxBodyBytes   int64    `yaml:"max_body_bytes"`
+	TrustedProxies []string `yaml:"trusted_proxies"`
+	AdminTokenEnv  string   `yaml:"admin_token_env"`
+
+	AdminToken      string         `yaml:"-"`
+	TrustedPrefixes []netip.Prefix `yaml:"-"`
+}
+
+// Storage configures the embedded database.
+type Storage struct {
+	Path         string   `yaml:"path"`
+	DedupeWindow Duration `yaml:"dedupe_window"`
+}
+
+// Deliver configures where envelopes go.
+type Deliver struct {
+	URL               string   `yaml:"url"`
+	SecretEnv         string   `yaml:"secret_env"`
+	SecretFile        string   `yaml:"secret_file"`
+	PreviousSecretEnv string   `yaml:"previous_secret_env"`
+	Timeout           Duration `yaml:"timeout"`
+	MaxAttempts       int      `yaml:"max_attempts"`
+
+	// Keys are the resolved signing secrets, current first.
+	Keys [][]byte `yaml:"-"`
+}
+
+// Audit configures the decision log.
+type Audit struct {
+	Stdout         *bool  `yaml:"stdout"`
+	File           string `yaml:"file"`
+	IncludeContent bool   `yaml:"include_content"`
+}
+
+// Sanitize configures the sanitizer. Sources may override any key.
+type Sanitize struct {
+	MaxFieldChars  int    `yaml:"max_field_chars"`
+	HTML           bool   `yaml:"html"`
+	Markdown       bool   `yaml:"markdown"`
+	RoleTokens     bool   `yaml:"role_tokens"`
+	ImageAlt       bool   `yaml:"strip_image_alt"`
+	Links          string `yaml:"links"`
+	Images         string `yaml:"images"`
+	RetainOriginal bool   `yaml:"retain_original"`
+}
+
+// Source is one webhook sender.
+type Source struct {
+	ID                    string     `yaml:"id"`
+	Kind                  string     `yaml:"kind"`
+	SecretEnv             string     `yaml:"secret_env"`
+	SecretFile            string     `yaml:"secret_file"`
+	InsecureAllowUnsigned bool       `yaml:"insecure_allow_unsigned"`
+	AllowIPs              []string   `yaml:"allow_ips"`
+	RateLimit             RateLimit  `yaml:"rate_limit"`
+	Signature             Signature  `yaml:"signature"`
+	DeliveryID            Locator    `yaml:"delivery_id"`
+	EventType             Locator    `yaml:"event_type"`
+	Fields                []FieldMap `yaml:"fields"`
+	Unmapped              string     `yaml:"unmapped"`
+	GitHub                GitHub     `yaml:"github"`
+	SanitizeOverride      yaml.Node  `yaml:"sanitize"`
+	DeliverOverride       *struct {
+		URL string `yaml:"url"`
+	} `yaml:"deliver"`
+
+	// Resolved values.
+	Secrets    [][]byte       `yaml:"-"`
+	AllowNets  []netip.Prefix `yaml:"-"`
+	Sanitize   Sanitize       `yaml:"-"`
+	DeliverURL string         `yaml:"-"`
+}
+
+// RateLimit is a token bucket per source.
+type RateLimit struct {
+	PerSecond float64 `yaml:"per_second"`
+	Burst     int     `yaml:"burst"`
+}
+
+// Signature describes how a generic source signs its requests.
+type Signature struct {
+	Header          string   `yaml:"header"`
+	Prefix          string   `yaml:"prefix"`
+	Encoding        string   `yaml:"encoding"`
+	Algorithm       string   `yaml:"algorithm"`
+	TimestampHeader string   `yaml:"timestamp_header"`
+	SignedPayload   string   `yaml:"signed_payload"`
+	Tolerance       Duration `yaml:"tolerance"`
+}
+
+// Locator finds a value in a request: a header, a JSON path in the body, or
+// a fixed value.
+type Locator struct {
+	Header string `yaml:"header"`
+	Path   string `yaml:"path"`
+	Value  string `yaml:"value"`
+}
+
+// IsZero reports whether the locator is unset.
+func (l Locator) IsZero() bool { return l.Header == "" && l.Path == "" && l.Value == "" }
+
+// FieldMap classifies one field of a generic payload.
+type FieldMap struct {
+	Path       string            `yaml:"path"`
+	Class      string            `yaml:"class"`
+	AuthorPath string            `yaml:"author_path"`
+	Author     string            `yaml:"author"`
+	Trust      string            `yaml:"trust"`
+	TrustPath  string            `yaml:"trust_path"`
+	TrustMap   map[string]string `yaml:"trust_map"`
+}
+
+// GitHub holds options for the github source kind.
+type GitHub struct {
+	TrustedUsers    map[string]string `yaml:"trusted_users"`
+	ExtraStructural []string          `yaml:"extra_structural"`
+}
+
+// Detector is one detector plug-in.
+type Detector struct {
+	Name string `yaml:"name"`
+	HTTP *struct {
+		URL     string            `yaml:"url"`
+		Headers map[string]string `yaml:"headers"`
+	} `yaml:"http"`
+	Exec *struct {
+		Command []string `yaml:"command"`
+	} `yaml:"exec"`
+	Timeout Duration `yaml:"timeout"`
+	OnError string   `yaml:"on_error"`
+}
+
+// Policy is the ordered rule list.
+type Policy struct {
+	Default string `yaml:"default"`
+	Rules   []Rule `yaml:"rules"`
+}
+
+// Rule is one policy rule. The first rule whose When is true decides.
+type Rule struct {
+	Name   string   `yaml:"name"`
+	When   string   `yaml:"when"`
+	Action string   `yaml:"action"`
+	Redact []string `yaml:"redact"`
+	Reason string   `yaml:"reason"`
+}
+
+// Duration is a time.Duration written as "30s", "5m", "72h".
+type Duration time.Duration
+
+// UnmarshalYAML parses a Go duration string.
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	var s string
+	if err := n.Decode(&s); err != nil {
+		return err
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("line %d: %q is not a duration (use forms like 30s, 5m, 72h)", n.Line, s)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// D returns the value as a time.Duration.
+func (d Duration) D() time.Duration { return time.Duration(d) }
+
+// Source kinds.
+const (
+	KindGitHub  = "github"
+	KindGeneric = "generic"
+)
+
+var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+// Load reads, defaults and validates a config file.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c, err := Parse(raw, os.Getenv)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	c.Path = path
+	return c, nil
+}
+
+// Parse decodes and validates config bytes. getenv resolves secret_env names.
+func Parse(raw []byte, getenv func(string) string) (*Config, error) {
+	var c Config
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("invalid YAML: %w", err)
+	}
+	c.applyDefaults()
+	if err := c.resolve(getenv); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (c *Config) applyDefaults() {
+	s := &c.Server
+	if s.Listen == "" {
+		s.Listen = ":8080"
+	}
+	if s.AdminListen == "" {
+		s.AdminListen = "127.0.0.1:9090"
+	}
+	if s.MaxBodyBytes == 0 {
+		s.MaxBodyBytes = 1 << 20
+	}
+	if c.Storage.Path == "" {
+		c.Storage.Path = "gate.db"
+	}
+	if c.Storage.DedupeWindow == 0 {
+		c.Storage.DedupeWindow = Duration(72 * time.Hour)
+	}
+	if c.Deliver.Timeout == 0 {
+		c.Deliver.Timeout = Duration(10 * time.Second)
+	}
+	if c.Deliver.MaxAttempts == 0 {
+		c.Deliver.MaxAttempts = 8
+	}
+	if c.Audit.Stdout == nil {
+		t := true
+		c.Audit.Stdout = &t
+	}
+	if c.Policy.Default == "" {
+		c.Policy.Default = "quarantine"
+	}
+	for i := range c.Detectors {
+		d := &c.Detectors[i]
+		if d.Timeout == 0 {
+			d.Timeout = Duration(2 * time.Second)
+		}
+		if d.OnError == "" {
+			d.OnError = "ignore"
+		}
+	}
+	for i := range c.Sources {
+		src := &c.Sources[i]
+		if src.RateLimit.PerSecond == 0 {
+			src.RateLimit.PerSecond = 20
+		}
+		if src.RateLimit.Burst == 0 {
+			src.RateLimit.Burst = 100
+		}
+		if src.Unmapped == "" {
+			if src.Kind == KindGitHub {
+				src.Unmapped = "drop"
+			} else {
+				src.Unmapped = "untrusted"
+			}
+		}
+		sig := &src.Signature
+		if src.Kind == KindGeneric {
+			if sig.Encoding == "" {
+				sig.Encoding = "hex"
+			}
+			if sig.Algorithm == "" {
+				sig.Algorithm = "sha256"
+			}
+			if sig.SignedPayload == "" {
+				if sig.TimestampHeader != "" {
+					sig.SignedPayload = "{timestamp}.{body}"
+				} else {
+					sig.SignedPayload = "{body}"
+				}
+			}
+			if sig.Tolerance == 0 && sig.TimestampHeader != "" {
+				sig.Tolerance = Duration(5 * time.Minute)
+			}
+		}
+	}
+}
+
+// DefaultSanitize is the sanitizer configuration when none is given.
+func DefaultSanitize() Sanitize {
+	return Sanitize{
+		MaxFieldChars: 32768,
+		HTML:          true,
+		Markdown:      true,
+		RoleTokens:    true,
+		Links:         "keep",
+		Images:        "keep",
+	}
+}
+
+type errList []string
+
+func (e *errList) add(format string, args ...any) { *e = append(*e, fmt.Sprintf(format, args...)) }
+
+func (c *Config) resolve(getenv func(string) string) error {
+	var errs errList
+
+	// Sanitize: start from defaults, then apply what the file set.
+	base := DefaultSanitize()
+	if err := overlaySanitize(&base, &c.SanitizeRaw); err != nil {
+		errs.add("sanitize: %v", err)
+	}
+	c.Sanitize = base
+	validateSanitize(&errs, "sanitize", c.Sanitize)
+
+	// Server.
+	for _, p := range c.Server.TrustedProxies {
+		pfx, err := parsePrefix(p)
+		if err != nil {
+			errs.add("server.trusted_proxies: %q is not an IP or CIDR", p)
+			continue
+		}
+		c.Server.TrustedPrefixes = append(c.Server.TrustedPrefixes, pfx)
+	}
+	if c.Server.AdminTokenEnv != "" {
+		c.Server.AdminToken = getenv(c.Server.AdminTokenEnv)
+		if c.Server.AdminToken == "" {
+			errs.add("server.admin_token_env: environment variable %s is empty or unset", c.Server.AdminTokenEnv)
+		}
+	}
+	if c.Server.MaxBodyBytes < 0 {
+		errs.add("server.max_body_bytes must be positive")
+	}
+
+	// Deliver.
+	if c.Deliver.URL == "" {
+		errs.add("deliver.url is required: where should envelopes go?")
+	} else if !strings.HasPrefix(c.Deliver.URL, "http://") && !strings.HasPrefix(c.Deliver.URL, "https://") {
+		errs.add("deliver.url must start with http:// or https://")
+	}
+	if key, err := secret(getenv, c.Deliver.SecretEnv, c.Deliver.SecretFile); err != nil {
+		errs.add("deliver: %v", err)
+	} else if key == nil {
+		errs.add("deliver: set secret_env or secret_file; the agent needs it to verify envelopes")
+	} else {
+		c.Deliver.Keys = append(c.Deliver.Keys, key)
+	}
+	if c.Deliver.PreviousSecretEnv != "" {
+		if v := getenv(c.Deliver.PreviousSecretEnv); v != "" {
+			c.Deliver.Keys = append(c.Deliver.Keys, []byte(v))
+		} else {
+			errs.add("deliver.previous_secret_env: environment variable %s is empty or unset", c.Deliver.PreviousSecretEnv)
+		}
+	}
+	if c.Deliver.MaxAttempts < 1 {
+		errs.add("deliver.max_attempts must be at least 1")
+	}
+
+	// Sources.
+	if len(c.Sources) == 0 {
+		errs.add("sources: at least one source is required")
+	}
+	seen := map[string]bool{}
+	for i := range c.Sources {
+		src := &c.Sources[i]
+		where := fmt.Sprintf("sources[%d]", i)
+		if src.ID != "" {
+			where = fmt.Sprintf("source %q", src.ID)
+		}
+		if !idPattern.MatchString(src.ID) {
+			errs.add("%s: id must be lowercase letters, digits, - or _ (it appears in the URL /in/<id>)", where)
+		}
+		if seen[src.ID] {
+			errs.add("%s: duplicate id", where)
+		}
+		seen[src.ID] = true
+		c.resolveSource(&errs, where, src, getenv)
+	}
+
+	// Detectors.
+	dseen := map[string]bool{}
+	for i, d := range c.Detectors {
+		where := fmt.Sprintf("detectors[%d]", i)
+		if !idPattern.MatchString(d.Name) {
+			errs.add("%s: name must be lowercase letters, digits, - or _", where)
+		}
+		if dseen[d.Name] {
+			errs.add("%s: duplicate name %q", where, d.Name)
+		}
+		dseen[d.Name] = true
+		if (d.HTTP == nil) == (d.Exec == nil) {
+			errs.add("%s: set exactly one of http or exec", where)
+		}
+		if d.HTTP != nil && d.HTTP.URL == "" {
+			errs.add("%s: http.url is required", where)
+		}
+		if d.Exec != nil && len(d.Exec.Command) == 0 {
+			errs.add("%s: exec.command is required", where)
+		}
+		if d.OnError != "ignore" && d.OnError != "quarantine" {
+			errs.add("%s: on_error must be ignore or quarantine", where)
+		}
+	}
+
+	// Policy (CEL is compiled by the policy package; only shape here).
+	if !validAction(c.Policy.Default) {
+		errs.add("policy.default must be deliver, drop or quarantine")
+	}
+	rseen := map[string]bool{}
+	for i, r := range c.Policy.Rules {
+		where := fmt.Sprintf("policy.rules[%d]", i)
+		if r.Name == "" {
+			errs.add("%s: name is required", where)
+		} else if rseen[r.Name] {
+			errs.add("%s: duplicate name %q", where, r.Name)
+		}
+		rseen[r.Name] = true
+		if !validAction(r.Action) {
+			errs.add("%s (%s): action must be deliver, drop or quarantine", where, r.Name)
+		}
+		if len(r.Redact) > 0 && r.Action != "deliver" {
+			errs.add("%s (%s): redact only applies to action deliver", where, r.Name)
+		}
+	}
+
+	if len(errs) > 0 {
+		return &Error{Problems: errs}
+	}
+	return nil
+}
+
+func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv func(string) string) {
+	switch src.Kind {
+	case KindGitHub, KindGeneric:
+	case "":
+		errs.add("%s: kind is required (github or generic)", where)
+	default:
+		errs.add("%s: unknown kind %q (github or generic)", where, src.Kind)
+	}
+
+	key, err := secret(getenv, src.SecretEnv, src.SecretFile)
+	switch {
+	case err != nil:
+		errs.add("%s: %v", where, err)
+	case key != nil:
+		src.Secrets = [][]byte{key}
+	case !src.InsecureAllowUnsigned:
+		errs.add("%s: set secret_env or secret_file so the gate can verify the sender (or set insecure_allow_unsigned: true for local testing)", where)
+	}
+
+	for _, a := range src.AllowIPs {
+		pfx, err := parsePrefix(a)
+		if err != nil {
+			errs.add("%s: allow_ips: %q is not an IP or CIDR", where, a)
+			continue
+		}
+		src.AllowNets = append(src.AllowNets, pfx)
+	}
+	if src.RateLimit.PerSecond < 0 || src.RateLimit.Burst < 0 {
+		errs.add("%s: rate_limit values must be positive", where)
+	}
+	if src.Unmapped != "drop" && src.Unmapped != "untrusted" {
+		errs.add("%s: unmapped must be drop or untrusted", where)
+	}
+
+	s := c.Sanitize
+	if src.SanitizeOverride.Kind != 0 {
+		if err := overlaySanitize(&s, &src.SanitizeOverride); err != nil {
+			errs.add("%s: sanitize: %v", where, err)
+		}
+		validateSanitize(errs, where+": sanitize", s)
+	}
+	src.Sanitize = s
+
+	src.DeliverURL = c.Deliver.URL
+	if src.DeliverOverride != nil && src.DeliverOverride.URL != "" {
+		src.DeliverURL = src.DeliverOverride.URL
+	}
+
+	if src.Kind == KindGitHub {
+		if src.Signature != (Signature{}) {
+			errs.add("%s: signature is set automatically for github sources; remove it", where)
+		}
+		if len(src.Fields) > 0 || !src.EventType.IsZero() || !src.DeliveryID.IsZero() {
+			errs.add("%s: fields, event_type and delivery_id are for generic sources; github sources map them automatically", where)
+		}
+		for user, t := range src.GitHub.TrustedUsers {
+			if !validTrust(t) {
+				errs.add("%s: github.trusted_users[%s]: %q is not a trust level", where, user, t)
+			}
+		}
+	}
+
+	if src.Kind == KindGeneric {
+		sig := src.Signature
+		if src.Secrets != nil && sig.Header == "" {
+			errs.add("%s: signature.header is required: which header carries the sender's signature?", where)
+		}
+		if sig.Encoding != "hex" && sig.Encoding != "base64" {
+			errs.add("%s: signature.encoding must be hex or base64", where)
+		}
+		if sig.Algorithm != "sha256" && sig.Algorithm != "sha1" && sig.Algorithm != "sha512" {
+			errs.add("%s: signature.algorithm must be sha256, sha512 or sha1", where)
+		}
+		if !strings.Contains(sig.SignedPayload, "{body}") {
+			errs.add("%s: signature.signed_payload must include {body}", where)
+		}
+		if strings.Contains(sig.SignedPayload, "{timestamp}") && sig.TimestampHeader == "" {
+			errs.add("%s: signature.signed_payload uses {timestamp} but timestamp_header is not set", where)
+		}
+		if src.GitHub.TrustedUsers != nil || src.GitHub.ExtraStructural != nil {
+			errs.add("%s: the github block only applies to github sources", where)
+		}
+		checkLocator(errs, where+": delivery_id", src.DeliveryID, false)
+		checkLocator(errs, where+": event_type", src.EventType, true)
+		for j, f := range src.Fields {
+			fw := fmt.Sprintf("%s: fields[%d]", where, j)
+			if f.Path == "" {
+				errs.add("%s: path is required", fw)
+			}
+			switch f.Class {
+			case "structural":
+				if f.AuthorPath != "" || f.Author != "" || f.Trust != "" || f.TrustPath != "" {
+					errs.add("%s: author and trust only apply to authored fields", fw)
+				}
+			case "authored":
+				if f.Trust != "" && !validTrust(f.Trust) {
+					errs.add("%s: trust %q is not a trust level", fw, f.Trust)
+				}
+				if f.Trust != "" && f.TrustPath != "" {
+					errs.add("%s: set trust or trust_path, not both", fw)
+				}
+				for k, v := range f.TrustMap {
+					if !validTrust(v) {
+						errs.add("%s: trust_map[%s]: %q is not a trust level", fw, k, v)
+					}
+				}
+			default:
+				errs.add("%s: class must be structural or authored", fw)
+			}
+		}
+	}
+}
+
+func checkLocator(errs *errList, where string, l Locator, valueAllowed bool) {
+	n := 0
+	for _, s := range []string{l.Header, l.Path, l.Value} {
+		if s != "" {
+			n++
+		}
+	}
+	if n > 1 {
+		errs.add("%s: set only one of header, path or value", where)
+	}
+	if l.Value != "" && !valueAllowed {
+		errs.add("%s: a fixed value is not allowed here", where)
+	}
+}
+
+// overlaySanitize decodes node on top of s, so only keys present in node change.
+func overlaySanitize(s *Sanitize, node *yaml.Node) error {
+	if node == nil || node.Kind == 0 {
+		return nil
+	}
+	return node.Decode(s)
+}
+
+func validateSanitize(errs *errList, where string, s Sanitize) {
+	if s.MaxFieldChars < 1 {
+		errs.add("%s: max_field_chars must be at least 1", where)
+	}
+	if s.Links != "keep" && s.Links != "defang" && s.Links != "remove" {
+		errs.add("%s: links must be keep, defang or remove", where)
+	}
+	if s.Images != "keep" && s.Images != "remove" {
+		errs.add("%s: images must be keep or remove", where)
+	}
+}
+
+func validAction(a string) bool { return a == "deliver" || a == "drop" || a == "quarantine" }
+
+func validTrust(t string) bool {
+	switch t {
+	case "unknown", "external", "contributor", "collaborator", "member", "owner":
+		return true
+	}
+	return false
+}
+
+func secret(getenv func(string) string, env, file string) ([]byte, error) {
+	if env != "" && file != "" {
+		return nil, errors.New("set secret_env or secret_file, not both")
+	}
+	if env != "" {
+		v := getenv(env)
+		if v == "" {
+			return nil, fmt.Errorf("environment variable %s is empty or unset", env)
+		}
+		return []byte(v), nil
+	}
+	if file != "" {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("secret_file: %v", err)
+		}
+		b = bytes.TrimRight(b, "\r\n")
+		if len(b) == 0 {
+			return nil, fmt.Errorf("secret_file %s is empty", file)
+		}
+		return b, nil
+	}
+	return nil, nil
+}
+
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		return netip.ParsePrefix(s)
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
+}
+
+// Error lists every problem found in a config.
+type Error struct{ Problems []string }
+
+func (e *Error) Error() string {
+	if len(e.Problems) == 1 {
+		return "config: " + e.Problems[0]
+	}
+	return "config has " + fmt.Sprint(len(e.Problems)) + " problems:\n  - " + strings.Join(e.Problems, "\n  - ")
+}
+
+// SourceByID returns the source with id, or nil.
+func (c *Config) SourceByID(id string) *Source {
+	for i := range c.Sources {
+		if c.Sources[i].ID == id {
+			return &c.Sources[i]
+		}
+	}
+	return nil
+}
