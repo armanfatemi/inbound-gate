@@ -1,0 +1,136 @@
+name: release
+
+# Pushing a v* tag builds the binaries and the container image and publishes
+# them. To rebuild an existing release, run this workflow by hand with its tag.
+#
+# Source code comes from the tag (checked out in src/). The build script and
+# Dockerfile come from the commit this workflow runs from (tooling/), so an
+# older tag can be rebuilt with the current packaging. On a tag push both are
+# the same commit.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish, such as v0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: src
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/go.mod
+      - name: Test, including the attack corpus
+        working-directory: src
+        run: go test ./...
+
+  binaries:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # upload to the release
+      id-token: write      # sign the provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: src
+      - uses: actions/checkout@v7
+        with:
+          path: tooling
+          sparse-checkout: |
+            scripts
+            Dockerfile
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/go.mod
+      - name: Build archives
+        working-directory: src
+        run: ../tooling/scripts/build-release.sh "$TAG"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: src/dist/*
+      - name: Publish to the GitHub release
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" --verify-tag --generate-notes dist/*
+          fi
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write      # push to ghcr.io
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: src
+      - uses: actions/checkout@v7
+        with:
+          path: tooling
+          sparse-checkout: |
+            scripts
+            Dockerfile
+          sparse-checkout-cone-mode: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          # 0.1.0 and 0.1 always; latest only for releases without a
+          # pre-release suffix such as -rc.1.
+          tags: |
+            type=semver,pattern={{version}},value=${{ env.TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
+            type=raw,value=latest,enable=${{ !contains(env.TAG, '-') }}
+      - id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: src
+          file: tooling/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ env.TAG }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

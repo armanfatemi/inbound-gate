@@ -1,16 +1,32 @@
 # Quickstart
 
 Ten minutes from a fresh clone to a cleaned, signed envelope at an agent, on
-one machine, without a GitHub account. You need Go 1.26 or later and Python 3
-(for the example agent). With Docker instead, see
-[Run it in Docker](#run-it-in-docker).
+one machine, without a GitHub account. You need Python 3 (for the example
+agent) and either Go 1.26 or later or a downloaded release. With Docker
+instead, see [Run it in Docker](#run-it-in-docker).
 
-## 1. Build
+## 1. Get the gate
+
+The steps use the example files in the repository, so start from a clone:
 
 ```sh
 git clone https://github.com/armanfatemi/inbound-gate
 cd inbound-gate
 make build            # or: go build -o bin/gate ./cmd/gate
+bin/gate version
+```
+
+No Go? Put the released binary in `bin/` instead of running `make build`
+(Linux and macOS; on Windows, download the `.zip` from the
+[latest release](https://github.com/armanfatemi/inbound-gate/releases/latest)):
+
+```sh
+v=0.1.0
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p bin
+curl -fsSL "https://github.com/armanfatemi/inbound-gate/releases/download/v$v/inbound-gate_${v}_${os}_${arch}.tar.gz" \
+  | tar -xz -C bin --strip-components=1 "inbound-gate_${v}_${os}_${arch}/gate"
 bin/gate version
 ```
 
@@ -158,11 +174,16 @@ the Python agent. On its own, the image needs only a config file and the
 secrets:
 
 ```sh
+docker run --rm ghcr.io/armanfatemi/inbound-gate:0.1.0 init > gate.yaml
 docker run -p 8080:8080 -v $PWD/gate.yaml:/etc/gate/gate.yaml:ro -v gate-data:/var/lib/gate \
-  -e GITHUB_WEBHOOK_SECRET -e GATE_DELIVERY_SECRET inbound-gate
+  -e GITHUB_WEBHOOK_SECRET -e GATE_DELIVERY_SECRET ghcr.io/armanfatemi/inbound-gate:0.1.0
 ```
 
-Set `storage.path: /var/lib/gate/gate.db` in that config.
+In `gate.yaml`, set `deliver.url` to an address your agent is reachable at
+from inside the container (`localhost` is the container itself). The starter's
+`storage.path: gate.db` lands in the `/var/lib/gate` volume. The compose example
+builds the image from your clone, so it also runs changes you make to the
+source.
 
 ## Before production
 
