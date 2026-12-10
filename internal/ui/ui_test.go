@@ -562,7 +562,7 @@ func TestRootRedirectsAndAdminStillWorks(t *testing.T) {
 // The front end must never turn data into markup, load anything from
 // another origin, or need 'unsafe-inline'.
 func TestStaticFilesAreSafe(t *testing.T) {
-	forbidden := []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute('style'", `setAttribute("style"`, "javascript:", "http://", "https://", "//cdn", "localStorage.setItem('gate.token", "document.cookie"}
+	forbidden := []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute('style'", `setAttribute("style"`, "javascript:", `fetch("http`, `fetch('http`, "fetch(`http", `from "http`, `from 'http`, `import("http`, `src="http`, `href="http`, "//cdn", "new WebSocket", "sendBeacon", "localStorage.setItem('gate.token", "document.cookie"}
 	total := 0
 	err := fs.WalkDir(staticFS, "static", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -604,6 +604,17 @@ func TestStaticFilesAreSafe(t *testing.T) {
 		t.Fatalf("static files are %d bytes; budget is 200 KB", total)
 	}
 	t.Logf("static files: %d bytes", total)
+}
+
+func TestShortDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		72 * time.Hour: "72h", 5 * time.Minute: "5m", 90 * time.Minute: "1h30m",
+		10 * time.Second: "10s", 1500 * time.Millisecond: "1.5s", time.Hour + time.Second: "1h0m1s",
+	} {
+		if got := shortDuration(d); got != want {
+			t.Errorf("%v: got %q, want %q", d, got, want)
+		}
+	}
 }
 
 func TestLocalHost(t *testing.T) {

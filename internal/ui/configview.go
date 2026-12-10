@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/armanfatemi/inbound-gate/internal/config"
 )
@@ -27,8 +29,8 @@ type sourceView struct {
 	Sanitize        sanitizeView      `json:"sanitize"`
 	TrustedUsers    map[string]string `json:"trusted_users,omitempty"`
 	ExtraStructural []string          `json:"extra_structural,omitempty"`
-	EventType       *config.Locator   `json:"event_type,omitempty"`
-	DeliveryID      *config.Locator   `json:"delivery_id,omitempty"`
+	EventType       *locatorView      `json:"event_type,omitempty"`
+	DeliveryID      *locatorView      `json:"delivery_id,omitempty"`
 	Fields          []fieldView       `json:"fields,omitempty"`
 }
 
@@ -93,7 +95,7 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 	}
 	detectors := make([]detectorView, 0, len(cfg.Detectors))
 	for _, d := range cfg.Detectors {
-		v := detectorView{Name: d.Name, Timeout: d.Timeout.D().String(), OnError: d.OnError}
+		v := detectorView{Name: d.Name, Timeout: shortDuration(d.Timeout.D()), OnError: d.OnError}
 		switch {
 		case d.HTTP != nil:
 			v.Transport, v.Target = "http", safeURL(d.HTTP.URL)
@@ -108,7 +110,7 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 		"detectors": detectors,
 		"deliver": map[string]any{
 			"url":          safeURL(cfg.Deliver.URL),
-			"timeout":      cfg.Deliver.Timeout.D().String(),
+			"timeout":      shortDuration(cfg.Deliver.Timeout.D()),
 			"max_attempts": cfg.Deliver.MaxAttempts,
 			"signing_keys": len(cfg.Deliver.Keys),
 		},
@@ -119,10 +121,10 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 			"trusted_proxies": nonNil(cfg.Server.TrustedProxies),
 			"admin_token":     cfg.Server.AdminToken != "",
 		},
-		"storage": map[string]any{"dedupe_window": cfg.Storage.DedupeWindow.D().String()},
+		"storage": map[string]any{"dedupe_window": shortDuration(cfg.Storage.DedupeWindow.D())},
 		"audit":   map[string]any{"stdout": *cfg.Audit.Stdout, "file": cfg.Audit.File != "", "include_content": cfg.Audit.IncludeContent},
 		"ui": map[string]any{
-			"retention":     cfg.UI.Retention.D().String(),
+			"retention":     shortDuration(cfg.UI.Retention.D()),
 			"max_events":    cfg.UI.MaxEvents,
 			"store_content": *cfg.UI.StoreContent,
 		},
@@ -154,16 +156,14 @@ func viewSource(src *config.Source) sourceView {
 		if v.Signed {
 			v.Signature = &signatureView{Header: sig.Header, Algorithm: sig.Algorithm, Encoding: sig.Encoding, TimestampHeader: sig.TimestampHeader}
 			if sig.Tolerance > 0 {
-				v.Signature.Tolerance = sig.Tolerance.D().String()
+				v.Signature.Tolerance = shortDuration(sig.Tolerance.D())
 			}
 		}
 		if !src.EventType.IsZero() {
-			et := src.EventType
-			v.EventType = &et
+			v.EventType = &locatorView{src.EventType.Header, src.EventType.Path, src.EventType.Value}
 		}
 		if !src.DeliveryID.IsZero() {
-			id := src.DeliveryID
-			v.DeliveryID = &id
+			v.DeliveryID = &locatorView{src.DeliveryID.Header, src.DeliveryID.Path, src.DeliveryID.Value}
 		}
 		for _, f := range src.Fields {
 			v.Fields = append(v.Fields, fieldView{Path: f.Path, Class: f.Class, Author: f.Author, AuthorPath: f.AuthorPath, Trust: f.Trust, TrustPath: f.TrustPath})
@@ -189,6 +189,26 @@ func safeURL(raw string) string {
 func nonNil(s []string) []string {
 	if s == nil {
 		return []string{}
+	}
+	return s
+}
+
+// locatorView says where a value comes from: a header, a body path or a
+// fixed value.
+type locatorView struct {
+	Header string `json:"header,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Value  string `json:"value,omitempty"`
+}
+
+// shortDuration writes 72h rather than 72h0m0s.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
 }

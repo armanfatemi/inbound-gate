@@ -461,10 +461,17 @@ func (r *Recorder) summarise(rec audit.Record) summarised {
 	if out.summary.Untrusted == nil {
 		out.summary.Untrusted = []audit.Field{}
 	}
-	lowest := -1
+	// The trust shown is the lowest of any field; the author is the person
+	// behind the lowest-trust field that names one, so an unmapped field
+	// with no author does not hide who wrote the rest.
+	lowest, named := -1, -1
 	for _, f := range out.summary.Untrusted {
-		if rank := f.Trust.Rank(); lowest < 0 || rank < lowest {
-			lowest, out.author, out.trust = rank, f.Author, string(f.Trust)
+		rank := f.Trust.Rank()
+		if lowest < 0 || rank < lowest {
+			lowest, out.trust = rank, string(f.Trust)
+		}
+		if f.Author != "" && (named < 0 || rank < named) {
+			named, out.author = rank, f.Author
 		}
 		for _, m := range f.Modifications {
 			if policy.HiddenKind(m.Kind) {

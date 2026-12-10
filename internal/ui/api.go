@@ -58,7 +58,7 @@ func (s *Server) serverError(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusInternalServerError, err.Error())
 }
 
-func (s *Server) meta(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
 	cfg := s.opts.Config
 	auth := "none"
 	if s.token != "" {
@@ -68,7 +68,12 @@ func (s *Server) meta(w http.ResponseWriter, _ *http.Request) {
 	for _, src := range cfg.Sources {
 		sources = append(sources, map[string]string{"id": src.ID, "kind": src.Kind})
 	}
+	var oldest any
+	if t, ok, err := s.opts.History.Oldest(r.Context()); err == nil && ok {
+		oldest = t
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"oldest_event_at":   oldest,
 		"version":           s.opts.Version,
 		"auth":              auth,
 		"can_write":         s.token != "",

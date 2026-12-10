@@ -364,6 +364,16 @@ func (r *Recorder) Stats(ctx context.Context, since, until time.Time, step time.
 	return s, nil
 }
 
+// Oldest returns when the oldest event in the history was received, or
+// false if the history is empty.
+func (r *Recorder) Oldest(ctx context.Context) (time.Time, bool, error) {
+	var ms sql.NullInt64
+	if err := r.db.QueryRowContext(ctx, `SELECT MIN(received_at) FROM ui_events`).Scan(&ms); err != nil || !ms.Valid {
+		return time.Time{}, false, err
+	}
+	return time.UnixMilli(ms.Int64).UTC(), true, nil
+}
+
 // Facets are the distinct values seen, for filter menus.
 type Facets struct {
 	Sources    []string `json:"sources"`

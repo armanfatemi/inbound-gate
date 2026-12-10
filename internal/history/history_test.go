@@ -127,6 +127,23 @@ func TestDeliveredLifecycle(t *testing.T) {
 	}
 }
 
+// An unmapped field has no author and unknown trust. The event shows the
+// lowest trust but still names the person who wrote the mapped fields.
+func TestAuthorSkipsUnnamedFields(t *testing.T) {
+	r := newRecorder(t, Options{})
+	rec := decided("env_U", "deliver", t0)
+	rec.Envelope = nil
+	rec.Fields = []audit.Field{
+		{Name: "ticket.body", Author: "customer@example.com", Trust: envelope.TrustExternal},
+		{Name: "type", Trust: envelope.TrustUnknown},
+	}
+	write(t, r, rec)
+	d := get(t, r, "env_U")
+	if d.Author != "customer@example.com" || d.Trust != "unknown" {
+		t.Fatalf("author %q trust %q", d.Author, d.Trust)
+	}
+}
+
 // The deliverer can log "delivered" before the gate logs "decided".
 func TestOutOfOrderStagesKeepFinalStatus(t *testing.T) {
 	r := newRecorder(t, Options{})
@@ -395,6 +412,9 @@ func TestLookup(t *testing.T) {
 
 func TestGetUnknown(t *testing.T) {
 	r := newRecorder(t, Options{})
+	if _, ok, err := r.Oldest(context.Background()); ok || err != nil {
+		t.Fatal("empty history has no oldest event")
+	}
 	for _, ref := range []string{"env_nope", "999", "abc"} {
 		if _, err := r.Get(context.Background(), ref); err != ErrNotFound {
 			t.Fatalf("%s: want ErrNotFound, got %v", ref, err)
@@ -432,6 +452,9 @@ func TestStatsAndFacets(t *testing.T) {
 	}
 	if s.LatencyP50MS != 2.5 {
 		t.Fatalf("p50 %v", s.LatencyP50MS)
+	}
+	if old, ok, err := r.Oldest(context.Background()); err != nil || !ok || !old.Equal(t0.Add(time.Minute-2*time.Millisecond)) {
+		t.Fatalf("oldest %v %v %v", old, ok, err)
 	}
 	f, err := r.Facets(context.Background())
 	if err != nil {
