@@ -4,7 +4,7 @@ VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo de
 LDFLAGS   := -s -w -X github.com/armanfatemi/inbound-gate/internal/version.Version=$(VERSION)
 FUZZTIME  ?= 20s
 
-.PHONY: attacks all build test race cover fuzz vet lint fmt tidy docker clean
+.PHONY: attacks all build test race cover fuzz vet lint fmt tidy docker dist clean
 
 all: vet test build
 
@@ -40,11 +40,14 @@ fmt:
 tidy:
 	$(GO) mod tidy
 
+dist:
+	scripts/build-release.sh $(VERSION)
+
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t inbound-gate:$(VERSION) .
 
 clean:
-	rm -rf bin coverage.out
+	rm -rf bin build dist coverage.out
 
 # Run the attack corpus on its own.
 attacks:

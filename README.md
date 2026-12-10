@@ -54,7 +54,26 @@ the way.
 }
 ```
 
+## Install
+
+Any one of these gives you the `gate` command:
+
+- **Download** the archive for Linux, macOS or Windows (Intel or ARM) from the
+  [latest release](https://github.com/armanfatemi/inbound-gate/releases/latest).
+  Check it against `checksums.txt`, or verify where it was built with
+  `gh attestation verify <archive> --repo armanfatemi/inbound-gate`.
+- **Container** (linux/amd64 and linux/arm64):
+  `docker pull ghcr.io/armanfatemi/inbound-gate:latest`.
+  Run `docker run --rm ghcr.io/armanfatemi/inbound-gate init > gate.yaml` for
+  a starter config.
+- **Go 1.26 or later:**
+  `go install github.com/armanfatemi/inbound-gate/cmd/gate@latest`.
+- **From source:** clone the repository and run `make build`, which writes
+  `bin/gate`.
+
 ## Quick look
+
+From a clone of the repository:
 
 ```sh
 make build
@@ -128,7 +147,10 @@ make cover     # coverage of internal/ and envelope/
 make fuzz      # sanitizer fuzz targets
 make attacks   # attack corpus
 make docker    # container image
+make dist      # release archives in dist/ (on a release tag only)
 ```
+
+To publish a release, see [docs/releasing.md](docs/releasing.md).
 
 ## Status
 
