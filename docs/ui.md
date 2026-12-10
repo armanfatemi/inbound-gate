@@ -93,17 +93,23 @@ much hidden content was removed. Release delivers the envelope marked as
 released by an operator; drop keeps the record but never delivers it. Both
 ask for confirmation on the page. Tabs show released and dropped events.
 
+![Quarantine page listing held events with the reason, author, trust and hidden content removed, and release and drop buttons](images/ui-quarantine.png)
+
 **Sources & policy.** What the gate accepts and how it decides, read from
 the running config: each source's path, signature check, rate limit,
 cleaning settings and field mapping; the rules in order with their
 expressions; delivery and detector settings. Secrets and where they are
 kept are never shown.
 
+![Sources and policy page: each source's signature check, rate limit, cleaning and field mapping, and the policy rules in order](images/ui-sources.png)
+
 Press `g` then `o`, `e`, `q` or `s` to jump between pages. The theme
 follows your system; the button at the bottom of the sidebar switches
 between system, light and dark.
 
 ![The events list in the dark theme](images/ui-events-dark.png)
+
+More screenshots, in both themes, are in [docs/images](images).
 
 ## Security
 
