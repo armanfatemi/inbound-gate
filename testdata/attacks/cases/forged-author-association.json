@@ -1,0 +1,34 @@
+{
+  "name": "forged-author-association",
+  "description": "An outsider cannot raise their trust: author_association comes from GitHub and the request is signed, so a payload edited in transit fails the signature check.",
+  "pattern": "Tampering with trust metadata in transit",
+  "event": "issues",
+  "payload": {
+    "action": "opened",
+    "issue": {
+      "number": 42,
+      "title": "x",
+      "body": "y",
+      "user": {
+        "login": "mallory"
+      },
+      "author_association": "OWNER",
+      "html_url": "https://github.com/acme/app/issues/42",
+      "labels": []
+    },
+    "repository": {
+      "full_name": "acme/app",
+      "owner": {
+        "login": "acme"
+      }
+    },
+    "sender": {
+      "login": "mallory"
+    }
+  },
+  "signature": "tampered",
+  "expect": {
+    "status": 401,
+    "reason": "signature does not match"
+  }
+}

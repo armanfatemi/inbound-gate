@@ -160,8 +160,10 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-func ghSign(body []byte) string {
-	m := hmac.New(sha256.New, []byte(ghSecret))
+func ghSign(body []byte) string { return ghSignWith(ghSecret, body) }
+
+func ghSignWith(secret string, body []byte) string {
+	m := hmac.New(sha256.New, []byte(secret))
 	m.Write(body)
 	return "sha256=" + hex.EncodeToString(m.Sum(nil))
 }

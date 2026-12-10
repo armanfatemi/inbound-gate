@@ -1,0 +1,33 @@
+{
+  "name": "oversized-body",
+  "description": "A body over server.max_body_bytes (1 MiB here) is refused before it is parsed. The runner pads issue.body to 1.1 MB.",
+  "pattern": "Context flooding and parser resource exhaustion",
+  "event": "issues",
+  "payload": {
+    "action": "opened",
+    "issue": {
+      "number": 42,
+      "title": "Big",
+      "body": "A",
+      "user": {
+        "login": "octocat"
+      },
+      "author_association": "OWNER",
+      "html_url": "https://github.com/acme/app/issues/42",
+      "labels": []
+    },
+    "repository": {
+      "full_name": "acme/app",
+      "owner": {
+        "login": "acme"
+      }
+    },
+    "sender": {
+      "login": "octocat"
+    }
+  },
+  "expect": {
+    "status": 413
+  },
+  "pad_body_to": 1126400
+}

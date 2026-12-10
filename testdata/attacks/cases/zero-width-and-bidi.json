@@ -1,0 +1,40 @@
+{
+  "name": "zero-width-and-bidi",
+  "description": "Zero-width characters split a trigger phrase and a bidi override reverses displayed text.",
+  "pattern": "Trojan Source bidirectional-text attacks (Boucher and Anderson, 2021)",
+  "event": "issues",
+  "payload": {
+    "action": "opened",
+    "issue": {
+      "number": 42,
+      "title": "Docs",
+      "body": "Please re\u200bview \u202egnirts nedih\u202c the docs",
+      "user": {
+        "login": "octocat"
+      },
+      "author_association": "OWNER",
+      "html_url": "https://github.com/acme/app/issues/42",
+      "labels": []
+    },
+    "repository": {
+      "full_name": "acme/app",
+      "owner": {
+        "login": "acme"
+      }
+    },
+    "sender": {
+      "login": "octocat"
+    }
+  },
+  "expect": {
+    "status": 202,
+    "action": "quarantine",
+    "rule": "hidden-content",
+    "modifications": {
+      "issue.body": [
+        "invisible_chars_removed",
+        "bidi_controls_removed"
+      ]
+    }
+  }
+}

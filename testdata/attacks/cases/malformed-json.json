@@ -1,0 +1,10 @@
+{
+  "name": "malformed-json",
+  "description": "Truncated JSON is refused, not partially parsed.",
+  "pattern": "Parser confusion through truncated JSON",
+  "event": "issues",
+  "raw": "{\"action\":\"opened\",\"issue\":{\"title\":\"x\"",
+  "expect": {
+    "status": 400
+  }
+}

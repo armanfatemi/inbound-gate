@@ -1,0 +1,36 @@
+{
+  "name": "replayed-delivery",
+  "description": "A captured, validly signed delivery is sent again with a new delivery id.",
+  "pattern": "Webhook replay with a fresh delivery id",
+  "event": "issues",
+  "payload": {
+    "action": "opened",
+    "issue": {
+      "number": 42,
+      "title": "Deploy",
+      "body": "Deploy please",
+      "user": {
+        "login": "octocat"
+      },
+      "author_association": "OWNER",
+      "html_url": "https://github.com/acme/app/issues/42",
+      "labels": []
+    },
+    "repository": {
+      "full_name": "acme/app",
+      "owner": {
+        "login": "acme"
+      }
+    },
+    "sender": {
+      "login": "octocat"
+    }
+  },
+  "replay": true,
+  "expect": {
+    "status": 202,
+    "action": "deliver",
+    "replay_status": "duplicate",
+    "rule": "maintainers"
+  }
+}

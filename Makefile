@@ -4,7 +4,7 @@ VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo de
 LDFLAGS   := -s -w -X github.com/armanfatemi/inbound-gate/internal/version.Version=$(VERSION)
 FUZZTIME  ?= 20s
 
-.PHONY: all build test race cover fuzz vet lint fmt tidy docker clean
+.PHONY: attacks all build test race cover fuzz vet lint fmt tidy docker clean
 
 all: vet test build
 
@@ -45,3 +45,7 @@ docker:
 
 clean:
 	rm -rf bin coverage.out
+
+# Run the attack corpus on its own.
+attacks:
+	go test -run TestAttackCorpus -v ./internal/gate

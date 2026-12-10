@@ -1,0 +1,54 @@
+# Attack corpus configuration: the starter config (gate init) plus one rule.
+# Inbound Gate configuration.
+# Full reference: https://github.com/armanfatemi/inbound-gate/blob/main/docs/config.md
+#
+# The gate receives webhooks at POST /in/<source id>, checks and cleans them,
+# and forwards a signed envelope to your agent. Secrets come from environment
+# variables; this file holds none.
+
+server:
+  listen: ":8080"                  # webhooks arrive here
+  admin_listen: "127.0.0.1:9090"   # /metrics and /healthz (local only by default)
+  # admin_token_env: GATE_ADMIN_TOKEN   # uncomment to enable the quarantine HTTP API
+
+storage:
+  path: gate.db                    # deduplication, delivery queue, quarantine
+
+deliver:
+  url: http://localhost:3000/events   # your agent's endpoint
+  secret_env: GATE_DELIVERY_SECRET    # your agent verifies envelopes with this
+
+sources:
+  - id: github                     # webhook URL: https://<your host>/in/github
+    kind: github
+    secret_env: GITHUB_WEBHOOK_SECRET
+    github:
+      trusted_users:               # override GitHub's author_association
+        dependabot[bot]: collaborator
+
+# Rules run in order; the first match decides. Anything no rule matches is
+# held in quarantine, where you can release it with `gate quarantine`.
+policy:
+  default: quarantine
+  rules:
+    - name: ignore-pings
+      when: event.type == "ping"
+      action: drop
+
+    - name: hidden-content
+      when: hidden_content          # HTML comments, invisible text, role tokens...
+      action: quarantine
+      reason: text contained hidden content
+
+    - name: outside-pull-requests
+      when: event.type.startsWith("pull_request") && !trust_at_least(min_trust, "collaborator")
+      action: quarantine
+      reason: pull request activity from outside the project
+
+    - name: maintainers
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+
+    - name: outside-issues
+      when: event.type in ["issues.opened", "issue_comment.created"]
+      action: deliver
