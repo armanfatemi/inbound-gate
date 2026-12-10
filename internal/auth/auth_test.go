@@ -138,3 +138,17 @@ func TestUnsigned(t *testing.T) {
 		t.Fatal("unsigned sources pass but are marked unverified")
 	}
 }
+
+func TestSignRoundTrip(t *testing.T) {
+	for _, enc := range []string{"hex", "base64"} {
+		v := &HMAC{Header: "S", Prefix: "v1=", Encoding: enc, Algorithm: "sha512", TimestampHeader: "T",
+			SignedPayload: "{timestamp}:{body}", Tolerance: time.Minute, Secrets: [][]byte{[]byte("k")}}
+		ts := strconv.FormatInt(now.Unix(), 10)
+		h := http.Header{}
+		h.Set("S", v.Sign([]byte("b"), ts))
+		h.Set("T", ts)
+		if _, err := v.Verify(h, []byte("b"), now); err != nil {
+			t.Fatalf("%s: %v", enc, err)
+		}
+	}
+}

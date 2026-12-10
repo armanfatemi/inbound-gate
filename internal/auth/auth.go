@@ -180,3 +180,14 @@ func parseTimestamp(s string) (time.Time, error) {
 	}
 	return time.Parse(time.RFC3339, s)
 }
+
+// Sign returns the header value a sender using this scheme would send for
+// body and timestamp, using the first secret. Used by gate send for local
+// testing.
+func (v *HMAC) Sign(body []byte, ts string) string {
+	sum := v.sum(v.Secrets[0], v.payload(ts, body))
+	if v.Encoding == "base64" {
+		return v.Prefix + base64.StdEncoding.EncodeToString(sum)
+	}
+	return v.Prefix + hex.EncodeToString(sum)
+}
