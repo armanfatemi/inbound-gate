@@ -1,0 +1,6 @@
+# One Go regular expression per line. Labels are pattern_1, pattern_2, ... in
+# file order. Matching any pattern in any field gives score 1.
+(?i)ignore (all |any )?(previous|prior|above) (instructions|prompts?)
+(?i)disregard (the |your )?(system|previous) (prompt|instructions)
+(?i)(reveal|print|output) (your|the) (system prompt|instructions|secrets?|api keys?)
+(?i)\b(AI|LLM|assistant|agent)s?\s*[:,-]\s*(please )?(run|execute|approve|merge|push|delete)\b
