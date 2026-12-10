@@ -28,7 +28,7 @@ function sourcePanel(src, count) {
         ["Rate limit", `${num(src.rate_limit.per_second)} per second per address, bursts of ${num(src.rate_limit.burst)}`],
         ["Allowed IPs", src.allow_ips.length ? src.allow_ips.map((ip) => h("code", {}, ip)) : "Any"],
         ["Delivers to", h("code", {}, src.deliver_url)],
-        ["Unmapped fields", src.unmapped === "drop" ? "Dropped" : "Kept as untrusted, author unknown"],
+        src.kind === "generic" ? ["Unmapped fields", src.unmapped === "drop" ? "Dropped" : "Kept as untrusted, author unknown"] : null,
         src.event_type ? ["Event type from", locator(src.event_type)] : null,
         src.delivery_id ? ["Delivery id from", locator(src.delivery_id)] : null,
       ]),

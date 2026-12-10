@@ -64,6 +64,8 @@ function signIn(message) {
       }
     },
   },
+  // A fixed, hidden user name lets password managers file the token.
+  h("input", { type: "text", name: "username", autocomplete: "username", value: "gate admin", hidden: true, "aria-hidden": "true", tabindex: "-1" }),
   h("label", { for: "token" }, "Admin token"), input, err,
   h("button", { class: "btn primary", type: "submit" }, icon("lock", 15), "Sign in"));
   mount(app, h("main", { class: "signin" }, h("div", { class: "card" },
