@@ -18,6 +18,7 @@ import (
 
 	"github.com/armanfatemi/inbound-gate/envelope"
 	"github.com/armanfatemi/inbound-gate/internal/config"
+	"github.com/armanfatemi/inbound-gate/internal/store"
 )
 
 func runCmd(t *testing.T, args ...string) (int, string, string) {
@@ -355,6 +356,149 @@ func TestServeSendQuarantineRelease(t *testing.T) {
 	// Sending to a stopped gate explains itself.
 	if code, _, errOut := runCmd(t, "send", "--config", path, "--url", base, "--source", "github", "--event", "issues", "--payload", plain); code != 1 || !strings.Contains(errOut, "is the gate running") {
 		t.Fatalf("%q", errOut)
+	}
+}
+
+// startServe runs the gate from the config at path until the test ends and
+// returns the webhook and admin base URLs and a stop function.
+func startServe(t *testing.T, path string) (base, admin string, stop func(), stderr *syncBuffer) {
+	t.Helper()
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan [2]string, 1)
+	stderr = &syncBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg, io.Discard, stderr, ready) }()
+	var addrs [2]string
+	select {
+	case addrs = <-ready:
+	case err := <-done:
+		t.Fatalf("serve exited: %v\n%s", err, stderr.String())
+	}
+	stopped := false
+	stop = func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("serve: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("serve did not stop within 5s")
+		}
+	}
+	t.Cleanup(stop)
+	return "http://" + addrs[0], "http://" + addrs[1], stop, stderr
+}
+
+func getJSON(t *testing.T, url string, out any) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET %s: %d %s", url, resp.StatusCode, b)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServeWithUI(t *testing.T) {
+	agent := newTestAgent(t)
+	dir, path := writeConfig(t, agent.srv.URL)
+	b := mustRead(t, path) + "\nui:\n  enabled: true\n"
+	_ = os.WriteFile(path, []byte(b), 0o600)
+
+	if code, out, _ := runCmd(t, "validate", "--config", path); code != 0 || !strings.Contains(out, "Web UI:") {
+		t.Fatalf("validate: %q", out)
+	}
+	base, admin, stop, stderr := startServe(t, path)
+	if !strings.Contains(stderr.String(), "web UI ready") {
+		t.Fatalf("log: %s", stderr.String())
+	}
+
+	resp, err := http.Get(admin + "/ui/")
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Security-Policy") == "" {
+		t.Fatalf("ui: %v %v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	plain, hidden := writeFile(t, dir, "plain.json", plainIssue), writeFile(t, dir, "hidden.json", hiddenIssue)
+	for _, p := range []string{plain, hidden} {
+		if code, _, errOut := runCmd(t, "send", "--config", path, "--url", base, "--source", "github", "--event", "issues", "--payload", p); code != 0 {
+			t.Fatalf("send: %q", errOut)
+		}
+	}
+	waitFor(t, "delivery", func() bool { return agent.count() == 1 })
+
+	type page struct {
+		Events []struct {
+			EnvelopeID string `json:"envelope_id"`
+			Status     string `json:"status"`
+		} `json:"events"`
+	}
+	var held string
+	waitFor(t, "history", func() bool {
+		var p page
+		getJSON(t, admin+"/ui/api/v1/events", &p)
+		if len(p.Events) != 2 || p.Events[1].Status != "delivered" {
+			return false
+		}
+		held = p.Events[0].EnvelopeID
+		return p.Events[0].Status == "held"
+	})
+
+	// The CLI records its actions in the history too.
+	if code, _, errOut := runCmd(t, "quarantine", "release", held, "--config", path); code != 0 {
+		t.Fatalf("release: %q", errOut)
+	}
+	waitFor(t, "released and delivered", func() bool {
+		var d struct {
+			Status string `json:"status"`
+			Stages []struct {
+				Stage string `json:"stage"`
+			} `json:"stages"`
+		}
+		getJSON(t, admin+"/ui/api/v1/events/"+held, &d)
+		return d.Status == "delivered" && len(d.Stages) == 3
+	})
+
+	// An open live stream does not hold up shutdown.
+	resp, err = http.Get(admin + "/ui/api/v1/stream")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("stream: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	start := time.Now()
+	stop()
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("shutdown took %v", time.Since(start))
+	}
+
+	// Turning the UI off deletes the history at the next start.
+	_ = os.WriteFile(path, []byte(strings.Replace(b, "enabled: true", "enabled: false", 1)), 0o600)
+	_, admin2, stop2, _ := startServe(t, path)
+	stop2()
+	_ = admin2
+	st, err := store.Open(filepath.Join(dir, "gate.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	var n int
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM ui_events`).Scan(&n); err == nil {
+		t.Fatal("history should be gone once the UI is off")
 	}
 }
 

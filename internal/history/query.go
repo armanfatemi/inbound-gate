@@ -242,6 +242,32 @@ func (r *Recorder) Get(ctx context.Context, ref string) (*Detail, error) {
 	return &d, rows.Err()
 }
 
+// Lookup returns the events with the given envelope ids, by envelope id.
+// Ids not in the history are left out.
+func (r *Recorder) Lookup(ctx context.Context, envelopeIDs []string) (map[string]Event, error) {
+	out := map[string]Event{}
+	if len(envelopeIDs) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(envelopeIDs))
+	for i, id := range envelopeIDs {
+		args[i] = id
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT `+eventCols+` FROM ui_events WHERE envelope_id IN (?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		e, err := scanEvent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[e.EnvelopeID] = e
+	}
+	return out, rows.Err()
+}
+
 // Bucket counts events by status in one time slot.
 type Bucket struct {
 	Start  time.Time      `json:"start"`

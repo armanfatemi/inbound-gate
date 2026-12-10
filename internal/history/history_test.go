@@ -378,6 +378,21 @@ func TestListFiltersAndPagination(t *testing.T) {
 	}
 }
 
+func TestLookup(t *testing.T) {
+	r := newRecorder(t, Options{})
+	write(t, r, decided("env_L1", "quarantine", t0), decided("env_L2", "deliver", t0))
+	got, err := r.Lookup(context.Background(), []string{"env_L1", "env_missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got["env_L1"].Status != StatusHeld {
+		t.Fatalf("got %+v", got)
+	}
+	if got, _ := r.Lookup(context.Background(), nil); len(got) != 0 {
+		t.Fatal("empty lookup")
+	}
+}
+
 func TestGetUnknown(t *testing.T) {
 	r := newRecorder(t, Options{})
 	for _, ref := range []string{"env_nope", "999", "abc"} {

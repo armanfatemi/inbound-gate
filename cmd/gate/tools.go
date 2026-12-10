@@ -18,9 +18,11 @@ import (
 	"time"
 
 	"github.com/armanfatemi/inbound-gate/envelope"
+	"github.com/armanfatemi/inbound-gate/internal/audit"
 	"github.com/armanfatemi/inbound-gate/internal/auth"
 	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/gate"
+	"github.com/armanfatemi/inbound-gate/internal/history"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
 
@@ -54,6 +56,13 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) err
 			when = "(always)"
 		}
 		fmt.Fprintf(stdout, "  %-24s %-10s %s\n", r.Name, r.Action, when)
+	}
+	if cfg.UI.Enabled {
+		access := "read-only, local only"
+		if cfg.Server.AdminToken != "" {
+			access = "sign-in with the admin token"
+		}
+		fmt.Fprintf(stdout, "Web UI:    http://%s/ui/ (%s), history kept %s, at most %d events\n", localAddr(cfg.Server.AdminListen), access, cfg.UI.Retention.D(), cfg.UI.MaxEvents)
 	}
 	if len(cfg.Detectors) > 0 {
 		fmt.Fprintf(stdout, "Detectors: %d\n", len(cfg.Detectors))
@@ -308,7 +317,16 @@ Usage:
 		if err != nil {
 			return err
 		}
-		g, err := gate.New(cfg, st, gate.Options{})
+		// With the UI on, record the action in its event history too.
+		logger := audit.New(false)
+		if cfg.UI.Enabled {
+			hist, err := history.Open(ctx, st.DB(), history.Options{Retention: cfg.UI.Retention.D(), MaxEvents: cfg.UI.MaxEvents, StoreContent: *cfg.UI.StoreContent})
+			if err != nil {
+				return err
+			}
+			logger.AddSink(func(r audit.Record) { _ = hist.Write(ctx, r) })
+		}
+		g, err := gate.New(cfg, st, gate.Options{Audit: logger})
 		if err != nil {
 			return err
 		}

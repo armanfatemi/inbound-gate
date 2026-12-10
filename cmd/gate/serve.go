@@ -18,7 +18,9 @@ import (
 	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/deliver"
 	"github.com/armanfatemi/inbound-gate/internal/gate"
+	"github.com/armanfatemi/inbound-gate/internal/history"
 	"github.com/armanfatemi/inbound-gate/internal/store"
+	"github.com/armanfatemi/inbound-gate/internal/ui"
 	"github.com/armanfatemi/inbound-gate/internal/version"
 )
 
@@ -65,6 +67,10 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	if err != nil {
 		return err
 	}
+	hist, err := openHistory(ctx, cfg, st, auditLog)
+	if err != nil {
+		return err
+	}
 
 	ln, err := net.Listen("tcp", cfg.Server.Listen)
 	if err != nil {
@@ -85,6 +91,11 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 		MaxHeaderBytes:    64 << 10,
 	}
 	adminSrv := &http.Server{Handler: g.AdminHandler(), ReadHeaderTimeout: 10 * time.Second}
+	if hist != nil {
+		uiSrv := ui.New(ui.Options{Config: cfg, Store: st, History: hist, Actions: g, Version: version.Version})
+		adminSrv.Handler = ui.Mount(adminSrv.Handler, uiSrv)
+		adminSrv.RegisterOnShutdown(uiSrv.CloseStreams) // live streams would otherwise hold shutdown open
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -104,6 +115,10 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	wg.Add(2)
 	go func() { defer wg.Done(); d.Run(runCtx) }()
 	go func() { defer wg.Done(); prune(runCtx, st, cfg.Storage.DedupeWindow.D(), log) }()
+	if hist != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); hist.Run(runCtx) }()
+	}
 
 	for _, s := range []struct {
 		srv *http.Server
@@ -123,6 +138,14 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 		if src.InsecureAllowUnsigned {
 			log.Warn("source accepts unsigned requests; anyone who can reach the gate can send events", "id", src.ID)
 		}
+	}
+	if hist != nil {
+		auth := "read-only, no sign-in (set server.admin_token_env to sign in and release or drop events)"
+		if cfg.Server.AdminToken != "" {
+			auth = "sign in with the admin token"
+		}
+		log.Info("web UI ready", "url", "http://"+localAddr(adminLn.Addr().String())+"/ui/", "access", auth,
+			"retention", cfg.UI.Retention.D().String(), "store_content", *cfg.UI.StoreContent)
 	}
 	if insecureURL(cfg.Deliver.URL) {
 		log.Warn("deliver.url uses plain http to a non-local host; envelopes are signed but not encrypted in transit", "url", cfg.Deliver.URL)
@@ -145,6 +168,28 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	cancel()
 	wg.Wait()
 	return runErr
+}
+
+// openHistory starts recording the event history when the UI is on, by
+// adding the recorder as a sink of the audit log. When the UI is off it
+// deletes any history left from when it was on, so stored content does not
+// outlive the setting.
+func openHistory(ctx context.Context, cfg *config.Config, st *store.Store, auditLog *audit.Logger) (*history.Recorder, error) {
+	if !cfg.UI.Enabled {
+		return nil, history.Purge(ctx, st.DB())
+	}
+	ids := make([]string, len(cfg.Sources))
+	for i, s := range cfg.Sources {
+		ids[i] = s.ID
+	}
+	hist, err := history.Open(ctx, st.DB(), history.Options{
+		Retention: cfg.UI.Retention.D(), MaxEvents: cfg.UI.MaxEvents, StoreContent: *cfg.UI.StoreContent, Sources: ids,
+	})
+	if err != nil {
+		return nil, err
+	}
+	auditLog.AddSink(hist.Add)
+	return hist, nil
 }
 
 // prune removes expired dedupe keys every hour.
