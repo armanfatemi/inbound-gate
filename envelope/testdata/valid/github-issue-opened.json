@@ -1,0 +1,14 @@
+{
+  "gate_version": "0.1.0",
+  "envelope_id": "env_7f3a",
+  "received_at": "2026-12-09T12:00:00Z",
+  "source": {"id": "github-main", "kind": "github", "verified": true, "delivery_id": "72d3162e-cc78-11e3-81ab-4c9367dc0958"},
+  "event": {"type": "issues.opened", "structural": {"repository": "org/app", "issue.number": 42, "sender.login": "someuser"}},
+  "untrusted": [
+    {"name": "issue.title", "author": {"id": "someuser", "trust": "external"}, "text": "Build fails on arm64", "original_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "modifications": [], "truncated": false},
+    {"name": "issue.body", "author": {"id": "someuser", "trust": "external"}, "text": "Steps to reproduce...", "original_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "modifications": [{"kind": "html_comments_removed", "count": 1}], "truncated": false}
+  ],
+  "detectors": [],
+  "policy": {"rule": "external-issues", "action": "deliver"},
+  "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

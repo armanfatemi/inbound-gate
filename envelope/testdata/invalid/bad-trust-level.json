@@ -1,0 +1,7 @@
+{
+  "gate_version": "0.1.0", "envelope_id": "e", "received_at": "2026-12-09T12:00:00Z",
+  "source": {"id": "s", "kind": "generic", "verified": true},
+  "event": {"type": "t", "structural": {}},
+  "untrusted": [{"name": "body", "author": {"id": "x", "trust": "admin"}, "text": "hi", "original_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "modifications": [], "truncated": false}],
+  "detectors": [], "policy": {"rule": "r", "action": "deliver"}, "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

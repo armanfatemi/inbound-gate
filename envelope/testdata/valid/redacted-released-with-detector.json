@@ -1,0 +1,13 @@
+{
+  "gate_version": "0.1.0",
+  "envelope_id": "env_9",
+  "received_at": "2026-12-09T12:00:00.123456Z",
+  "source": {"id": "helpdesk", "kind": "generic", "verified": true},
+  "event": {"type": "ticket.created", "structural": {}},
+  "untrusted": [
+    {"name": "ticket.body", "author": {"id": "a@example.com", "trust": "unknown"}, "text": "", "original_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "modifications": [], "truncated": false, "redacted": true}
+  ],
+  "detectors": [{"detector": "regex", "score": 0.9, "labels": ["instruction_override"]}],
+  "policy": {"rule": "suspicious", "action": "deliver", "reason": "released by operator", "redacted": ["ticket.body"], "released": true},
+  "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}
