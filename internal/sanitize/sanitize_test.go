@@ -277,6 +277,9 @@ func FuzzClean(f *testing.F) {
 // Adversarial shapes must stay roughly linear: a 1 MiB body of each shape
 // has to clean in under a second (typically about 0.1 s).
 func TestLargeAdversarialInputIsFast(t *testing.T) {
+	if raceEnabled {
+		t.Skip("timing is meaningless under the race detector")
+	}
 	shapes := map[string]string{
 		"hidden spans":    `<span hidden>x</span>`,
 		"unclosed tags":   `<div `,

@@ -1,0 +1,9 @@
+.git
+bin
+reports
+research_notes
+*.db
+*.db-*
+*.test
+coverage.out
+gate.yaml

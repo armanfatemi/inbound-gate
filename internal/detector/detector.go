@@ -219,7 +219,7 @@ func (h *HTTP) Detect(ctx context.Context, in []byte) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if err != nil {
 		return Output{}, err

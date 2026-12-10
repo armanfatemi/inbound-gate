@@ -1,0 +1,37 @@
+# Config for the GitHub issue agent example. Secrets come from the
+# environment; see README.md.
+server:
+  listen: ":8080"
+  admin_listen: "127.0.0.1:9090"
+
+storage:
+  path: gate.db
+
+deliver:
+  url: http://localhost:3000/events
+  secret_env: GATE_DELIVERY_SECRET
+
+sources:
+  - id: github
+    kind: github
+    secret_env: GITHUB_WEBHOOK_SECRET
+
+policy:
+  default: quarantine
+  rules:
+    - name: ignore-pings
+      when: event.type == "ping"
+      action: drop
+
+    - name: hidden-content
+      when: hidden_content
+      action: quarantine
+      reason: text contained hidden content
+
+    - name: maintainers
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+
+    - name: outside-issues
+      when: event.type in ["issues.opened", "issue_comment.created"]
+      action: deliver

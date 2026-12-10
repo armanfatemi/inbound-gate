@@ -179,7 +179,7 @@ func (h *harness) post(path string, headers map[string]string, body []byte) (*ht
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var out map[string]string
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	return resp, out
@@ -493,7 +493,7 @@ func TestAdminAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var out map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		return resp.StatusCode, out

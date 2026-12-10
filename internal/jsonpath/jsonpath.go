@@ -99,8 +99,8 @@ func (p Path) Find(doc any) []Match {
 			return
 		}
 		s := p.steps[i]
-		switch {
-		case s.index == -1:
+		switch s.index {
+		case -1:
 			m, ok := v.(map[string]any)
 			if !ok {
 				return
@@ -110,7 +110,7 @@ func (p Path) Find(doc any) []Match {
 				return
 			}
 			walk(child, i+1, join(at, s.key))
-		case s.index == -2:
+		case -2:
 			arr, ok := v.([]any)
 			if !ok {
 				return

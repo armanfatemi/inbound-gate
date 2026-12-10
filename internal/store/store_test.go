@@ -222,7 +222,7 @@ func TestInMemoryAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s2.Close()
+	defer func() { _ = s2.Close() }()
 	if _, err := s2.GetQuarantine(ctx, "persist"); err != nil {
 		t.Fatal("state must survive restart")
 	}

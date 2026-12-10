@@ -1,9 +1,139 @@
 # Inbound Gate
 
-A self-hosted server that receives webhooks on behalf of an AI agent and forwards a
-cleaned, labelled, signed envelope instead of the raw payload.
+A self-hosted server that receives webhooks on behalf of an AI agent and
+forwards a cleaned, labelled, signed envelope instead of the raw payload.
 
-> Status: under construction toward v0.1.0. See [ROADMAP.md](ROADMAP.md).
+```
+GitHub ──webhook──▶ gate ──signed envelope──▶ your agent
+                     │
+                     ├─ checks the signature, rejects replays, limits size and rate
+                     ├─ separates text people wrote from provider metadata
+                     ├─ labels each text field with its author and trust level
+                     ├─ removes hidden content (HTML comments, invisible Unicode, ...)
+                     │    and reports what it removed
+                     ├─ asks optional detectors for a score
+                     └─ applies your policy: deliver, drop or quarantine
+```
+
+> **The gate does not detect or prevent prompt injection.** A plainly written
+> instruction in an issue passes through as text, labelled as untrusted. Your
+> agent must keep untrusted text out of its instructions and hold only the
+> permissions it needs. See the [threat model](docs/threat-model.md).
+
+## Why
+
+Agents triggered by events run unattended on text that anyone can write: issue
+titles, pull request bodies, comments, support tickets. Published attacks hide
+instructions where a human reviewer will not see them, or rely on the agent
+mixing that text into its prompt as if it were trusted. A valid webhook
+signature proves where an event came from, not that its content is safe.
+
+The gate turns each webhook into a predictable contract. Your agent receives
+provider-generated values in `event.structural`, everything a person wrote
+under `untrusted` with author and trust, a list of what was removed, and the
+policy decision, all signed so the agent can verify that nothing changed on
+the way.
+
+```json
+{
+  "envelope_id": "env_01M9F00JWY4374Q1VQ7ZJQ7FBW",
+  "source": {"id": "github", "kind": "github", "verified": true, "delivery_id": "..."},
+  "event": {
+    "type": "issues.opened",
+    "structural": {"issue.number": 42, "repository.full_name": "acme/app", "sender.login": "newcomer"}
+  },
+  "untrusted": [
+    {
+      "name": "issue.body",
+      "author": {"id": "newcomer", "trust": "external"},
+      "text": "There is a typo on the login page.\n",
+      "modifications": [{"kind": "html_comments_removed", "count": 1}]
+    }
+  ],
+  "policy": {"rule": "hidden-content", "action": "quarantine", "reason": "text contained hidden content"}
+}
+```
+
+## Quick look
+
+```sh
+make build
+export GITHUB_WEBHOOK_SECRET=dev GATE_DELIVERY_SECRET=dev
+bin/gate init > gate.yaml          # commented starter config
+bin/gate validate --config gate.yaml
+bin/gate test --config gate.yaml --source github --event issues \
+  --payload examples/github-issue-agent/payloads/issue-hidden-comment.json
+bin/gate serve --config gate.yaml
+```
+
+The [quickstart](docs/quickstart.md) goes from a fresh clone to a delivered
+envelope in about ten minutes, with or without Docker.
+
+## Features
+
+- **One static binary or a 33 MB container**, one YAML file, SQLite for state.
+  No external services.
+- **GitHub adapter** for issues, comments, pull requests, reviews, discussions
+  and pushes, with trust from `author_association`. A **generic adapter** for
+  any HMAC-signed JSON webhook, mapped with JSON paths.
+- **Sanitizer** for HTML comments and hidden elements, invisible,
+  bidirectional and tag characters, chat-template tokens, hidden Markdown, and
+  optional link defanging. Every change is reported per field.
+- **Policy** in [CEL](https://cel.dev): rules over source, event type, author
+  trust, sanitizer findings and detector scores. Anything unmatched is held in
+  quarantine. Expressions are checked at start-up.
+- **Detector plug-ins** over HTTP or a local command, added through config,
+  with time-outs and fail-open or fail-closed behaviour.
+- **Reliable delivery**: decisions are committed before the sender gets `202`;
+  signed delivery with retries; failures go to quarantine.
+- **Quarantine** you can list, inspect, release or drop from the CLI or an
+  authenticated admin API.
+- **Audit log** of every decision as JSON lines, without payload text by
+  default, plus Prometheus metrics.
+- **Deterministic**: the same payload and config always give the same
+  decision. `gate test --expect` makes policy changes testable in CI.
+
+## Documentation
+
+- [Quickstart](docs/quickstart.md)
+- [Configuration reference](docs/config.md)
+- [Envelope contract](docs/envelope.md) and its [JSON Schema](envelope/schema.json)
+- [Threat model](docs/threat-model.md), including what the gate does not stop
+- [Design decisions](docs/decisions.md)
+- Examples: [consumers](examples/consumers) in Go, TypeScript and Python,
+  [GitHub issue agent](examples/github-issue-agent),
+  [regex detector](examples/detector-regex),
+  [attack corpus](testdata/attacks)
+
+## Commands
+
+| | |
+|---|---|
+| `gate serve` | Run the gate. |
+| `gate validate` | Check a config and print its routes and rules. |
+| `gate test` | Run a payload through the gate without side effects. |
+| `gate quarantine list\|show\|release\|drop` | Work with held events. |
+| `gate send` | Sign a payload as a source would and post it, for local testing. |
+| `gate init` | Print a starter config. |
+
+Every command takes `--config` (or `GATE_CONFIG`) and `-h`.
+
+## Building and testing
+
+```sh
+make build     # bin/gate, static (CGO_ENABLED=0)
+make test      # all tests
+make race      # with the race detector
+make cover     # coverage of internal/ and envelope/
+make fuzz      # sanitizer fuzz targets
+make attacks   # attack corpus
+make docker    # container image
+```
+
+## Status
+
+v0.1.0. Webhooks only. Gating MCP tool results and other agent inputs is
+not part of this release. See [ROADMAP.md](ROADMAP.md).
 
 ## Licence
 

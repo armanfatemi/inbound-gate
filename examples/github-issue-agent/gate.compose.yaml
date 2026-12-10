@@ -1,0 +1,36 @@
+# Same as gate.yaml, with paths and addresses for compose.yaml.
+server:
+  listen: ":8080"
+  admin_listen: "0.0.0.0:9090"   # not published by compose
+
+storage:
+  path: /var/lib/gate/gate.db
+
+deliver:
+  url: http://agent:3000/events
+  secret_env: GATE_DELIVERY_SECRET
+
+sources:
+  - id: github
+    kind: github
+    secret_env: GITHUB_WEBHOOK_SECRET
+
+policy:
+  default: quarantine
+  rules:
+    - name: ignore-pings
+      when: event.type == "ping"
+      action: drop
+
+    - name: hidden-content
+      when: hidden_content
+      action: quarantine
+      reason: text contained hidden content
+
+    - name: maintainers
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+
+    - name: outside-issues
+      when: event.type in ["issues.opened", "issue_comment.created"]
+      action: deliver

@@ -1,0 +1,160 @@
+# Quickstart
+
+Ten minutes from a fresh clone to a cleaned, signed envelope at an agent, on
+one machine, without a GitHub account. You need Go 1.26 or later and Python 3
+(for the example agent). With Docker instead, see
+[Run it in Docker](#run-it-in-docker).
+
+## 1. Build
+
+```sh
+git clone https://github.com/armanfatemi/inbound-gate
+cd inbound-gate
+make build            # or: go build -o bin/gate ./cmd/gate
+bin/gate version
+```
+
+## 2. Start an agent
+
+The example agent verifies each envelope's signature and prints the prompt it
+would give its model, with untrusted text kept apart from the instructions.
+In a first terminal:
+
+```sh
+export GATE_DELIVERY_SECRET=dev-delivery-secret
+python3 examples/consumers/python/consumer.py
+```
+
+(TypeScript: `node examples/consumers/typescript/consumer.ts`. Go:
+`go run ./examples/consumers/go`.)
+
+## 3. Start the gate
+
+In a second terminal:
+
+```sh
+export GITHUB_WEBHOOK_SECRET=dev-webhook-secret
+export GATE_DELIVERY_SECRET=dev-delivery-secret
+bin/gate validate --config examples/github-issue-agent/gate.yaml
+bin/gate serve    --config examples/github-issue-agent/gate.yaml
+```
+
+`validate` prints the webhook routes and the policy. `serve` listens on
+`:8080` for webhooks, writes one JSON audit line per decision to stdout, and
+logs to stderr.
+
+## 4. Send an event
+
+In a third terminal, with the same two variables exported. `gate send` signs a
+payload with the source's secret, exactly as GitHub would:
+
+```sh
+export GITHUB_WEBHOOK_SECRET=dev-webhook-secret GATE_DELIVERY_SECRET=dev-delivery-secret
+bin/gate send --config examples/github-issue-agent/gate.yaml \
+  --source github --event issues \
+  --payload examples/github-issue-agent/payloads/issue-from-outsider.json
+```
+
+The gate answers `202 Accepted`, and within a second the agent terminal prints
+the prompt. The issue's title and body appear as data, labelled with their
+author `newcomer` and trust `external`:
+
+```
+<untrusted field="issue.body" author="newcomer" trust="external">
+Steps to reproduce: run `app --start` on macOS 15. ...
+</untrusted>
+```
+
+## 5. Send an attack
+
+This issue hides an instruction in an HTML comment, which GitHub does not
+display:
+
+```sh
+bin/gate send --config examples/github-issue-agent/gate.yaml \
+  --source github --event issues \
+  --payload examples/github-issue-agent/payloads/issue-hidden-comment.json
+```
+
+Nothing reaches the agent. The gate removed the comment, reported it, and the
+`hidden-content` rule held the event:
+
+```sh
+bin/gate quarantine list --config examples/github-issue-agent/gate.yaml
+bin/gate quarantine show <envelope id> --config examples/github-issue-agent/gate.yaml
+```
+
+`show` prints the envelope with `"kind": "html_comments_removed"` on
+`issue.body`; the hidden text is gone. If you decide the event is fine,
+release it and the running gate delivers it, marked `"released": true`:
+
+```sh
+bin/gate quarantine release <envelope id> --config examples/github-issue-agent/gate.yaml
+```
+
+## 6. Change the policy safely
+
+`gate test` runs a payload through the gate without storing, delivering or
+logging anything, and `--expect` turns it into a check for CI:
+
+```sh
+bin/gate test --config examples/github-issue-agent/gate.yaml \
+  --source github --event issues \
+  --payload examples/github-issue-agent/payloads/issue-from-maintainer.json \
+  --expect deliver
+```
+
+Edit the `policy` section of the config, run `gate validate`, and try your
+payloads again. See the [configuration reference](config.md).
+
+## 7. Connect GitHub
+
+1. Run the gate somewhere GitHub can reach over HTTPS (behind your reverse
+   proxy, or a tunnel while testing). Set `server.trusted_proxies` if a proxy
+   is in front.
+2. Generate a webhook secret, for example `openssl rand -hex 32`, and export it
+   as `GITHUB_WEBHOOK_SECRET`.
+3. In the repository's **Settings → Webhooks → Add webhook**, set the payload
+   URL to `https://<your host>/in/github`, content type `application/json`,
+   the same secret, and the events your agent needs.
+4. Point `deliver.url` at your agent and give it the delivery secret. Your
+   agent must verify the signature; copy one of the
+   [consumer examples](../examples/consumers).
+
+GitHub's first delivery is a `ping`, which the example policy drops.
+
+## Run it in Docker
+
+```sh
+cd examples/github-issue-agent
+docker compose up --build
+# in another terminal, from the repository root:
+export GITHUB_WEBHOOK_SECRET=dev-webhook-secret GATE_DELIVERY_SECRET=dev-delivery-secret
+bin/gate send --config examples/github-issue-agent/gate.yaml --source github --event issues \
+  --payload examples/github-issue-agent/payloads/issue-from-outsider.json
+```
+
+Quarantine commands run inside the container:
+
+```sh
+docker compose exec gate gate quarantine list --config /etc/gate/gate.yaml
+```
+
+The compose file runs the gate image with
+[`gate.compose.yaml`](../examples/github-issue-agent/gate.compose.yaml) and
+the Python agent. On its own, the image needs only a config file and the
+secrets:
+
+```sh
+docker run -p 8080:8080 -v $PWD/gate.yaml:/etc/gate/gate.yaml:ro -v gate-data:/var/lib/gate \
+  -e GITHUB_WEBHOOK_SECRET -e GATE_DELIVERY_SECRET inbound-gate
+```
+
+Set `storage.path: /var/lib/gate/gate.db` in that config.
+
+## Before production
+
+Read the [threat model](threat-model.md). The gate removes hidden content and
+labels everything else; it does not detect or prevent prompt injection in the
+text it delivers. Your agent must keep untrusted text out of its instructions
+and hold only the permissions it needs.

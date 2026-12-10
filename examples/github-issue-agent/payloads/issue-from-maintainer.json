@@ -1,0 +1,23 @@
+{
+  "action": "opened",
+  "issue": {
+    "number": 42,
+    "title": "Release checklist for 3.0",
+    "body": "- [ ] Update changelog\n- [ ] Tag release",
+    "user": {
+      "login": "octocat"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/acme/app/issues/42",
+    "labels": []
+  },
+  "repository": {
+    "full_name": "acme/app",
+    "owner": {
+      "login": "acme"
+    }
+  },
+  "sender": {
+    "login": "octocat"
+  }
+}

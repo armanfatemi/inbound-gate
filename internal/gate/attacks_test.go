@@ -135,7 +135,7 @@ func TestAttackCorpus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	var auditBuf bytes.Buffer
 	g, err := New(cfg, st, Options{Audit: audit.New(false, &lockedWriter{w: &auditBuf})})
 	if err != nil {
@@ -167,7 +167,7 @@ func TestAttackCorpus(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				var out map[string]string
 				_ = json.NewDecoder(resp.Body).Decode(&out)
 				return resp.StatusCode, out

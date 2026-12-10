@@ -321,14 +321,14 @@ func TestServeSendQuarantineRelease(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("metrics %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	// Unsigned request to a signed source is refused.
 	resp, err = http.Post(base+"/in/github", "application/json", strings.NewReader(plainIssue))
 	if err != nil || resp.StatusCode != 401 {
 		t.Fatalf("unsigned: %v %v", resp.StatusCode, err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	// The audit log went to stdout as JSON lines.
 	cancel()
@@ -363,7 +363,7 @@ func TestServeFailsOnBusyPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	_, path := writeConfig(t, "http://localhost:3000/events")
 	b := strings.Replace(mustRead(t, path), `listen: "127.0.0.1:0"`, `listen: "`+ln.Addr().String()+`"`, 1)
 	_ = os.WriteFile(path, []byte(b), 0o600)
@@ -441,4 +441,22 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// The example payloads used in the quickstart get the decisions it promises.
+func TestExamplePayloads(t *testing.T) {
+	t.Setenv("GITHUB_WEBHOOK_SECRET", "x")
+	t.Setenv("GATE_DELIVERY_SECRET", "y")
+	dir := "../../examples/github-issue-agent/"
+	for payload, want := range map[string]string{
+		"issue-from-maintainer": "deliver", "issue-from-outsider": "deliver", "issue-hidden-comment": "quarantine",
+	} {
+		for _, cfg := range []string{"gate.yaml", "gate.compose.yaml"} {
+			code, _, errOut := runCmd(t, "test", "--config", dir+cfg, "--source", "github", "--event", "issues",
+				"--payload", dir+"payloads/"+payload+".json", "--expect", want)
+			if code != 0 {
+				t.Errorf("%s with %s: %s", payload, cfg, errOut)
+			}
+		}
+	}
 }

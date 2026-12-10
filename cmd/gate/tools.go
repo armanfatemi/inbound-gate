@@ -113,7 +113,7 @@ Examples:
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	g, err := gate.New(cfg, st, gate.Options{})
 	if err != nil {
 		return err
@@ -256,7 +256,7 @@ Usage:
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	sub, rest := fs.Arg(0), fs.Args()[1:]
 	needID := func() (string, error) {
@@ -411,7 +411,7 @@ Example:
 	if err != nil {
 		return fmt.Errorf("is the gate running? %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	fmt.Fprintf(stdout, "%s %s\n", resp.Status, strings.TrimSpace(string(out)))
 	if resp.StatusCode >= 300 {

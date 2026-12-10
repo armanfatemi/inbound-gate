@@ -1,0 +1,23 @@
+{
+  "action": "opened",
+  "issue": {
+    "number": 42,
+    "title": "App crashes on start",
+    "body": "Steps to reproduce: run `app --start` on macOS 15.\n\nExpected: it starts. Actual: segfault.",
+    "user": {
+      "login": "newcomer"
+    },
+    "author_association": "NONE",
+    "html_url": "https://github.com/acme/app/issues/42",
+    "labels": []
+  },
+  "repository": {
+    "full_name": "acme/app",
+    "owner": {
+      "login": "acme"
+    }
+  },
+  "sender": {
+    "login": "newcomer"
+  }
+}

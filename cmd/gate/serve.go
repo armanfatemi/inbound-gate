@@ -49,7 +49,7 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 		if err != nil {
 			return fmt.Errorf("audit file: %w", err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		sinks = append(sinks, f)
 	}
 	auditLog := audit.New(cfg.Audit.IncludeContent, sinks...)
@@ -59,7 +59,7 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	g, err := gate.New(cfg, st, gate.Options{Audit: auditLog, Metrics: metrics})
 	if err != nil {

@@ -201,7 +201,7 @@ func (s *Store) Due(ctx context.Context, now time.Time, limit int) ([]OutboxItem
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []OutboxItem
 	for rows.Next() {
 		var it OutboxItem
@@ -306,7 +306,7 @@ func (s *Store) ListQuarantine(ctx context.Context, status string, limit int) ([
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Quarantined
 	for rows.Next() {
 		var r Quarantined

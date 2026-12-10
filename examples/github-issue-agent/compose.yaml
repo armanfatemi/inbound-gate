@@ -1,0 +1,27 @@
+# docker compose up --build
+# Runs the gate and the Python example consumer. Webhooks go to
+# http://localhost:8080/in/github; the consumer prints what it would send
+# to its model.
+services:
+  gate:
+    build: ../..
+    ports: ["8080:8080"]
+    environment:
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-dev-webhook-secret}
+      GATE_DELIVERY_SECRET: ${GATE_DELIVERY_SECRET:-dev-delivery-secret}
+    volumes:
+      - ./gate.compose.yaml:/etc/gate/gate.yaml:ro
+      - gate-data:/var/lib/gate
+    depends_on: [agent]
+
+  agent:
+    image: python:3.13-slim
+    command: ["python3", "-u", "/app/consumer.py"]
+    environment:
+      GATE_DELIVERY_SECRET: ${GATE_DELIVERY_SECRET:-dev-delivery-secret}
+      BIND: 0.0.0.0
+    volumes:
+      - ../consumers/python/consumer.py:/app/consumer.py:ro
+
+volumes:
+  gate-data:
