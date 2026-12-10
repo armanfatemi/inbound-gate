@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"regexp"
@@ -29,6 +30,7 @@ type Config struct {
 	Sources   []Source   `yaml:"sources"`
 	Detectors []Detector `yaml:"detectors"`
 	Policy    Policy     `yaml:"policy"`
+	UI        UI         `yaml:"ui"`
 
 	SanitizeRaw yaml.Node `yaml:"sanitize"`
 
@@ -72,6 +74,15 @@ type Audit struct {
 	Stdout         *bool  `yaml:"stdout"`
 	File           string `yaml:"file"`
 	IncludeContent bool   `yaml:"include_content"`
+}
+
+// UI configures the optional web UI on the admin listener, and the event
+// history it shows.
+type UI struct {
+	Enabled      bool     `yaml:"enabled"`
+	Retention    Duration `yaml:"retention"`
+	MaxEvents    int      `yaml:"max_events"`
+	StoreContent *bool    `yaml:"store_content"`
 }
 
 // Sanitize configures the sanitizer. Sources may override any key.
@@ -274,6 +285,16 @@ func (c *Config) applyDefaults() {
 	if c.Policy.Default == "" {
 		c.Policy.Default = "quarantine"
 	}
+	if c.UI.Retention == 0 {
+		c.UI.Retention = Duration(168 * time.Hour)
+	}
+	if c.UI.MaxEvents == 0 {
+		c.UI.MaxEvents = 10000
+	}
+	if c.UI.StoreContent == nil {
+		t := true
+		c.UI.StoreContent = &t
+	}
 	for i := range c.Detectors {
 		d := &c.Detectors[i]
 		if d.Timeout == 0 {
@@ -457,10 +478,36 @@ func (c *Config) resolve(getenv func(string) string) error {
 		}
 	}
 
+	// UI.
+	if c.UI.Retention.D() < time.Minute {
+		errs.add("ui.retention must be at least 1m")
+	}
+	if c.UI.MaxEvents < 1 {
+		errs.add("ui.max_events must be at least 1")
+	}
+	if c.UI.Enabled && c.Server.AdminTokenEnv == "" && !LoopbackListen(c.Server.AdminListen) {
+		errs.add("ui.enabled: server.admin_listen %q is reachable from other machines, and without server.admin_token_env the UI has no sign-in; set admin_token_env or listen on 127.0.0.1", c.Server.AdminListen)
+	}
+
 	if len(errs) > 0 {
 		return &Error{Problems: errs}
 	}
 	return nil
+}
+
+// LoopbackListen reports whether a listen address only accepts connections
+// from this machine: localhost or a loopback IP. An empty host (":9090")
+// listens on every interface.
+func LoopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.Unmap().IsLoopback()
 }
 
 func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv func(string) string) {
