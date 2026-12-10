@@ -88,7 +88,10 @@ def make_handler(secrets):
             env = json.loads(body)
             # Deliveries can repeat (retries): make handling idempotent on env["envelope_id"].
             prompt = build_prompt(env)
-            print(json.dumps({"envelope_id": env["envelope_id"], "prompt": prompt}), flush=True)
+            # A real agent would send this to its model. Here it is printed.
+            policy = env["policy"]
+            released = ", released" if policy.get("released") else ""
+            print(f"=== {env['envelope_id']} ({env['event']['type']}, rule {policy['rule']}{released}) ===\n{prompt}\n", flush=True)
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")

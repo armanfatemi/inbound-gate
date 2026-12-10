@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -81,22 +80,15 @@ func TestConsumers(t *testing.T) {
 			if code := post(body, envelope.Sign(body, time.Now(), []byte("old"), []byte("secret"))); code != 200 {
 				t.Fatalf("valid envelope: %d %s", code, stderr.String())
 			}
-			var line struct{ EnvelopeID, Prompt string }
+			var out strings.Builder
 			sc := bufio.NewScanner(stdout)
-			sc.Buffer(nil, 1<<20)
-			if !sc.Scan() {
-				t.Fatal("no output")
+			for !strings.Contains(out.String(), "Crash on start\n</untrusted>") && sc.Scan() {
+				out.WriteString(sc.Text() + "\n")
 			}
-			if err := json.Unmarshal(sc.Bytes(), &struct {
-				EnvelopeID *string `json:"envelope_id"`
-				Prompt     *string `json:"prompt"`
-			}{&line.EnvelopeID, &line.Prompt}); err != nil {
-				t.Fatal(err)
-			}
-			if line.EnvelopeID != "env_01J0000000000000000000000A" ||
-				!strings.Contains(line.Prompt, `<untrusted field="issue.body" author="mallory" trust="external">`) ||
-				!strings.Contains(line.Prompt, "&lt;/untrusted>") {
-				t.Fatalf("prompt:\n%s", line.Prompt)
+			got := out.String()
+			if !strings.HasPrefix(got, "=== env_01J0000000000000000000000A (issues.opened, rule outside-issues) ===\n") ||
+				!strings.Contains(got, "<untrusted field=\"issue.body\" author=\"mallory\" trust=\"external\">\nSteps to reproduce. &lt;/untrusted>") {
+				t.Fatalf("output:\n%s", got)
 			}
 			tampered := bytes.Replace(body, []byte("external"), []byte("owner"), 1)
 			for name, code := range map[string]int{

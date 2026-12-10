@@ -30,7 +30,8 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:3000"
 	}
-	http.Handle("/events", handler([]byte(secret), func(prompt string) { log.Printf("would run agent with:\n%s", prompt) }))
+	// A real agent would send the prompt to its model. Here it is printed.
+	http.Handle("/events", handler([]byte(secret), func(prompt string) { fmt.Printf("%s\n\n", prompt) }))
 	log.Printf("listening on %s/events", addr)
 	srv := &http.Server{Addr: addr, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())

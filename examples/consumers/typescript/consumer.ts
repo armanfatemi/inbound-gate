@@ -111,6 +111,8 @@ createServer(async (req, res) => {
   const env = JSON.parse(body.toString("utf8")) as Envelope;
   // Deliveries can repeat (retries): make handling idempotent on env.envelope_id.
   const prompt = buildPrompt(env);
-  console.log(JSON.stringify({ envelope_id: env.envelope_id, prompt }));
+  // A real agent would send this to its model. Here it is printed.
+  const released = env.policy.released ? ", released" : "";
+  console.log(`=== ${env.envelope_id} (${env.event.type}, rule ${env.policy.rule}${released}) ===\n${prompt}\n`);
   res.writeHead(200).end("ok");
 }).listen(port, "127.0.0.1", () => console.error(`listening on http://127.0.0.1:${port}/events`));
