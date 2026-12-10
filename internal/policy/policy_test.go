@@ -186,3 +186,12 @@ func TestDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestHiddenKind(t *testing.T) {
+	if !HiddenKind("html_comments_removed") || !HiddenKind("invisible_chars_removed") {
+		t.Fatal("hidden kinds not recognised")
+	}
+	if HiddenKind("unicode_normalized") || HiddenKind("truncated") || HiddenKind("links_defanged") {
+		t.Fatal("visible changes are not hidden content")
+	}
+}

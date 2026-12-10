@@ -272,8 +272,8 @@ func (g *Gate) Release(ctx context.Context, id, by string) error {
 	if err := g.store.Release(ctx, id, raw, g.now()); err != nil {
 		return err
 	}
+	g.audit.Log(audit.Record{Stage: audit.StageReleased, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Reason: "released by " + by, Envelope: raw})
 	g.notify()
-	g.audit.Log(audit.Record{Stage: audit.StageReleased, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Reason: "released by " + by})
 	return nil
 }
 

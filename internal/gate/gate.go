@@ -282,13 +282,15 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 		}
 		return g.fail(in, rec, start, err)
 	}
+	rec.Stage, rec.HTTPStatus = audit.StageDecided, http.StatusAccepted
+	rec.LatencyMS = ms(time.Since(start))
+	rec.Envelope = raw
+	g.audit.Log(rec)
+	// Wake the deliverer after logging, so "decided" is usually recorded
+	// before "delivered".
 	if d.Action == envelope.ActionDeliver {
 		g.notify()
 	}
-
-	rec.Stage, rec.HTTPStatus = audit.StageDecided, http.StatusAccepted
-	rec.LatencyMS = ms(time.Since(start))
-	g.audit.Log(rec)
 	g.metrics.Requests.WithLabelValues(src.cfg.ID, "accepted").Inc()
 	g.metrics.Decisions.WithLabelValues(src.cfg.ID, string(d.Action), d.Rule).Inc()
 	g.metrics.Latency.WithLabelValues(src.cfg.ID).Observe(time.Since(start).Seconds())

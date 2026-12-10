@@ -230,3 +230,25 @@ func TestInMemoryAndReopen(t *testing.T) {
 		t.Fatal("unopenable path should error")
 	}
 }
+
+func TestQuarantineCounts(t *testing.T) {
+	s := open(t)
+	for _, id := range []string{"q1", "q2", "q3"} {
+		if err := s.Commit(ctx, commit(id, "quarantine", "id:"+id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Drop(ctx, "q1", t0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QuarantineCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[StatusHeld] != 2 || got[StatusDropped] != 1 || got[StatusReleased] != 0 {
+		t.Fatalf("got %v", got)
+	}
+	if s.DB() == nil {
+		t.Fatal("DB should be exposed")
+	}
+}

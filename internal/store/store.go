@@ -89,6 +89,10 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// DB returns the underlying database, for packages that keep their own
+// tables in the same file (the UI's event history).
+func (s *Store) DB() *sql.DB { return s.db }
+
 // Ping checks the database is reachable.
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
@@ -319,6 +323,25 @@ func (s *Store) ListQuarantine(ctx context.Context, status string, limit int) ([
 		}
 		r.CreatedAt, r.UpdatedAt = time.UnixMilli(c).UTC(), time.UnixMilli(u).UTC()
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// QuarantineCounts returns how many quarantined events have each status.
+func (s *Store) QuarantineCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM quarantine GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int{}
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[st] = n
 	}
 	return out, rows.Err()
 }

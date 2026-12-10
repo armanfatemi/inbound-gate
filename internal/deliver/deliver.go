@@ -153,7 +153,7 @@ func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) {
 			}
 			return
 		}
-		rec.Stage, rec.Reason, rec.Action = audit.StageDeliveryFailed, why, string(envelope.ActionQuarantine)
+		rec.Stage, rec.Reason, rec.Action, rec.Envelope = audit.StageDeliveryFailed, why, string(envelope.ActionQuarantine), env
 		d.Audit.Log(rec)
 		d.count("failed")
 		return
