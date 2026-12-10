@@ -15,6 +15,7 @@ sanitize: { ... }    # cleaning defaults for every source
 sources:  [ ... ]    # one entry per webhook sender
 detectors: [ ... ]   # optional scoring plug-ins
 policy:   { ... }    # rules that decide deliver, drop or quarantine
+ui:       { ... }    # optional web UI on the admin listener
 ```
 
 Durations use Go syntax: `500ms`, `10s`, `5m`, `72h`.
@@ -24,10 +25,10 @@ Durations use Go syntax: `500ms`, `10s`, `5m`, `72h`.
 | Key | Default | |
 |---|---|---|
 | `listen` | `:8080` | Webhook listener. Sources post to `/in/<source id>`. |
-| `admin_listen` | `127.0.0.1:9090` | `/metrics`, `/healthz` and the quarantine API. Keep it private. |
+| `admin_listen` | `127.0.0.1:9090` | `/metrics`, `/healthz`, the quarantine API and the web UI. Keep it private. |
 | `max_body_bytes` | `1048576` | Larger requests get 413 before they are read. |
 | `trusted_proxies` | none | CIDRs of reverse proxies whose `X-Forwarded-For` is believed, for `allow_ips` and logs. |
-| `admin_token_env` | none | Environment variable with a bearer token. The quarantine HTTP API is off unless this is set. |
+| `admin_token_env` | none | Environment variable with a bearer token. The quarantine HTTP API is off unless this is set, and the web UI asks for it. |
 
 ## storage
 
@@ -237,3 +238,32 @@ when: fields.exists(f, f.name == "issue.title" && f.text.size() > 200)
 when: detectors.phrases.score >= 0.5 || detectors.phrases.failed
 when: event.type.startsWith("pull_request") && !trust_at_least(min_trust, "collaborator")
 ```
+
+## ui
+
+An optional web UI for operators: the latest events, what the policy
+decided for each and whether the agent got it, the quarantine, and a
+read-only view of sources and policy. It is off by default. See
+[ui.md](ui.md) for a tour and [threat-model.md](threat-model.md#the-web-ui)
+for what it changes.
+
+```yaml
+ui:
+  enabled: true        # serve the UI at http://<admin_listen>/ui/
+  retention: 168h      # forget events older than this
+  max_events: 10000    # and keep at most this many
+  store_content: true  # keep each event's sanitized envelope for the detail page
+```
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | `false` | Serve the UI and keep an event history. With no `server.admin_token_env`, the UI is read-only and `admin_listen` must be a loopback address; `gate validate` refuses anything else. |
+| `retention` | `168h` | Minimum `1m`. Pruning runs every minute. |
+| `max_events` | `10000` | Minimum `1`. Rejected requests are counted separately (up to the same number), so a flood of bad requests cannot push real events out. |
+| `store_content` | `true` | Keep the sanitized envelope, as delivered, so the detail page can show the text. With `false` the history keeps metadata only: field names, authors, trust, what was removed, the decision and the delivery outcome. Turning it off clears stored envelopes at the next start. |
+
+The history lives in the same SQLite file as the rest of the gate's state
+(tables `ui_events` and `ui_stages`). It is written only while the UI is
+enabled; setting `enabled: false` deletes it at the next start. Rejected
+requests are recorded without their body, whatever `store_content` says.
+

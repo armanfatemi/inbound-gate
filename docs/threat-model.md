@@ -97,9 +97,75 @@ agent, and an optional admin token. All come from environment variables or
 files, never from the config file. Rotate the delivery secret with
 `previous_secret_env`: the gate signs with both while consumers move over.
 
-The admin listener (metrics, health, quarantine API) binds to `127.0.0.1` by
+The admin listener (metrics, health, quarantine API, web UI) binds to `127.0.0.1` by
 default and the quarantine API is off unless `admin_token_env` is set. Do not
 expose it to the internet.
 
 The audit log records decisions and hashes, not payload text, unless you set
 `audit.include_content`.
+
+## The web UI
+
+The UI (`ui.enabled`, off by default) is a page and a JSON API on the
+admin listener. It can show sanitized webhook text to whoever opens it, and
+with a token it can release held events, so it gets the same care as the
+quarantine API.
+
+**Who can use it.**
+
+- With `server.admin_token_env` set, every API call needs
+  `Authorization: Bearer <token>`, compared in constant time. The browser
+  keeps the token in `sessionStorage` for that tab only and sends it as a
+  header. There are no cookies, so another site cannot make the browser act
+  on the gate (no CSRF), and closing the tab signs out.
+- Without a token the UI is read-only: the release and drop endpoints are
+  not registered at all, and `gate validate` refuses `ui.enabled` unless
+  `admin_listen` is a loopback address. Anyone who can open a connection to
+  that port on the machine can read the history, which is the same as
+  reading the SQLite file.
+- Without a token, requests whose `Host` header is not `localhost`,
+  `127.0.0.1` or `[::1]` (with any port) get 403. This stops DNS rebinding,
+  where a web page on another site points its own hostname at 127.0.0.1 to
+  read a local service from the browser.
+- There is no rate limit on token guesses. Use a long random token, as for
+  the quarantine API, and keep the admin listener off the internet.
+
+**Untrusted text in the browser.** Webhook text is the attacker's text, so
+the UI treats a browser as one more place it could do harm:
+
+- The front end builds the page from DOM elements and text nodes only. No
+  data reaches `innerHTML` or any other HTML parser, and links are only built
+  to the UI's own pages. A test fails the build if the shipped files use
+  `innerHTML`, `eval`, inline handlers, inline styles or external URLs.
+- Every UI response carries `Content-Security-Policy: default-src 'none';
+  script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src
+  'self'; font-src 'self'; base-uri 'none'; form-action 'none';
+  frame-ancestors 'none'`, plus `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`. Even if markup
+  slipped through, no script could run and nothing could be sent elsewhere.
+  The UI loads nothing from other hosts: no CDNs, fonts or analytics.
+- Event text is shown after sanitizing, exactly as the agent receives it,
+  in monospace blocks. Removed hidden content is listed by kind and count,
+  never shown.
+
+**What it stores.** The history (tables `ui_events` and `ui_stages` in the
+gate's database) is written only while the UI is on and deleted when it is
+turned off.
+
+- With `store_content: true` it keeps the sanitized envelope for each
+  accepted event, so the database then holds user-written text for up to
+  `retention`. Set `store_content: false` to keep metadata only.
+- Rejected requests are recorded without their body, whatever the setting,
+  since the gate never trusted them.
+- The history is capped by `retention` and `max_events`, with rejected
+  requests counted on their own, so a flood of unsigned requests cannot
+  evict the record of real events.
+- Writing the history never slows a decision: records go to a bounded
+  queue written in batches by one goroutine, and if the queue is full the
+  record is skipped and counted (`history_dropped` in the API).
+
+**What it never shows.** The Sources & policy page and the API are built
+field by field and never include secrets, the names of the environment
+variables or files that hold them, detector headers, or the credentials,
+query string or fragment of any URL.
+
