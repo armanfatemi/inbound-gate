@@ -46,3 +46,12 @@ policy:
     - name: outside-issues
       when: event.type in ["issues.opened", "issue_comment.created"]
       action: deliver
+
+# A web UI on the admin listener showing recent events, what happened to
+# each, and the quarantine. Off by default. Without admin_token_env it is
+# read-only and admin_listen must stay on 127.0.0.1. See docs/ui.md.
+# ui:
+#   enabled: true
+#   retention: 168h       # forget events older than this
+#   max_events: 10000     # and keep at most this many
+#   store_content: true   # keep sanitized text for the event detail page

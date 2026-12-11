@@ -2,6 +2,7 @@ package gate
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/armanfatemi/inbound-gate/internal/history"
 )
 
 // payload50KB is a realistic issue_comment of about 50 KB: long markdown
@@ -47,8 +50,26 @@ func TestLatencyBudget(t *testing.T) {
 	if raceEnabled || testing.Short() {
 		t.Skip("timing is meaningless under the race detector or -short")
 	}
+	t.Run("plain", func(t *testing.T) { measureLatency(t, false) })
+	// With the web UI on, every record also goes to the event history,
+	// written by a background goroutine on the same database.
+	t.Run("with UI history", func(t *testing.T) { measureLatency(t, true) })
+}
+
+func measureLatency(t *testing.T, withHistory bool) {
 	h := newHarness(t, "")
 	h.g.cfg.Server.MaxBodyBytes = 1 << 20
+	if withHistory {
+		rec, err := history.Open(context.Background(), h.st.DB(), history.Options{Retention: time.Hour, MaxEvents: 1000, StoreContent: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { rec.Run(ctx); close(done) }()
+		t.Cleanup(func() { cancel(); <-done })
+		h.g.audit.AddSink(rec.Add)
+	}
 	handler := h.g.Handler()
 	const n = 200
 	bodies := make([][]byte, n)

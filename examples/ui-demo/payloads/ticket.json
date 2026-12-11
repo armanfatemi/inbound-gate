@@ -1,0 +1,12 @@
+{
+  "type": "ticket.created",
+  "ticket": {
+    "id": 1,
+    "subject": "Refund for order 1042",
+    "body": "I was charged twice for my order. Please refund one of the charges.",
+    "requester": {
+      "email": "customer@example.com"
+    },
+    "priority": "normal"
+  }
+}

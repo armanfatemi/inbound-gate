@@ -332,3 +332,62 @@ func TestUnsignedTimestampIsRejected(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestUIDefaultsOff(t *testing.T) {
+	c, err := Parse([]byte(minimal), baseEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.UI.Enabled {
+		t.Fatal("the UI must be opt-in")
+	}
+	if c.UI.Retention.D() != 168*time.Hour || c.UI.MaxEvents != 10000 || !*c.UI.StoreContent {
+		t.Fatalf("ui defaults wrong: %+v", c.UI)
+	}
+}
+
+func TestUIEnabledOnLoopback(t *testing.T) {
+	for _, listen := range []string{"127.0.0.1:9090", "localhost:9090", "[::1]:9090", "127.0.0.2:1"} {
+		cfg := minimal + "server: {admin_listen: \"" + listen + "\"}\nui: {enabled: true, retention: 24h, max_events: 50, store_content: false}\n"
+		c, err := Parse([]byte(cfg), baseEnv)
+		if err != nil {
+			t.Fatalf("%s: %v", listen, err)
+		}
+		if !c.UI.Enabled || c.UI.Retention.D() != 24*time.Hour || c.UI.MaxEvents != 50 || *c.UI.StoreContent {
+			t.Fatalf("ui not parsed: %+v", c.UI)
+		}
+	}
+}
+
+// Without an admin token the UI has no authentication, so it must only be
+// reachable from this machine.
+func TestUIWithoutTokenRefusesNonLoopback(t *testing.T) {
+	for _, listen := range []string{":9090", "0.0.0.0:9090", "10.0.0.5:9090", "[::]:9090", "gate.example.com:9090", "nonsense"} {
+		cfg := minimal + "server: {admin_listen: \"" + listen + "\"}\nui: {enabled: true}\n"
+		_, err := Parse([]byte(cfg), baseEnv)
+		if err == nil || !strings.Contains(err.Error(), "ui.enabled") || !strings.Contains(err.Error(), "admin_token_env") {
+			t.Fatalf("%s: want loopback error, got %v", listen, err)
+		}
+	}
+	// With a token any address is allowed.
+	cfg := minimal + "server: {admin_listen: \"0.0.0.0:9090\", admin_token_env: TOK}\nui: {enabled: true}\n"
+	if _, err := Parse([]byte(cfg), baseEnv); err != nil {
+		t.Fatal(err)
+	}
+	// A disabled UI does not care.
+	cfg = minimal + "server: {admin_listen: \"0.0.0.0:9090\"}\nui: {enabled: false}\n"
+	if _, err := Parse([]byte(cfg), baseEnv); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUIValidation(t *testing.T) {
+	cfg := minimal + "ui: {enabled: true, retention: 10s, max_events: -1}\n"
+	_, err := Parse([]byte(cfg), baseEnv)
+	if err == nil || !strings.Contains(err.Error(), "ui.retention") || !strings.Contains(err.Error(), "ui.max_events") {
+		t.Fatalf("want retention and max_events errors, got %v", err)
+	}
+	if _, err := Parse([]byte(minimal+"ui: {enabeld: true}\n"), baseEnv); err == nil {
+		t.Fatal("unknown ui key accepted")
+	}
+}

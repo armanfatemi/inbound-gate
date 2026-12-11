@@ -1,0 +1,31 @@
+{
+  "action": "created",
+  "issue": {
+    "number": 17,
+    "title": "Docs: clarify retry behaviour",
+    "body": "The retry section is unclear.",
+    "user": {
+      "login": "octocat"
+    },
+    "author_association": "OWNER",
+    "html_url": "https://github.com/acme/app/issues/17"
+  },
+  "comment": {
+    "id": 1,
+    "body": "I can take this one. The backoff starts at 1 s and doubles, right?",
+    "user": {
+      "login": "dana-dev"
+    },
+    "author_association": "CONTRIBUTOR",
+    "html_url": "https://github.com/acme/app/issues/17#issuecomment-1"
+  },
+  "repository": {
+    "full_name": "acme/app",
+    "owner": {
+      "login": "acme"
+    }
+  },
+  "sender": {
+    "login": "dana-dev"
+  }
+}

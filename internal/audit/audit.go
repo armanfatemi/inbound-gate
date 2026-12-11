@@ -49,6 +49,10 @@ type Record struct {
 	Attempt       int                       `json:"attempt,omitempty"`
 	LatencyMS     float64                   `json:"latency_ms,omitempty"`
 	DryRun        bool                      `json:"dry_run,omitempty"`
+
+	// Envelope is the stored envelope, when the stage changed it. It is
+	// never written to the log; sinks such as the UI's event history use it.
+	Envelope []byte `json:"-"`
 }
 
 // Field summarises one untrusted field without its text.
@@ -86,6 +90,7 @@ func Fields(fs []envelope.Field, includeContent bool) []Field {
 type Logger struct {
 	mu      sync.Mutex
 	writers []io.Writer
+	sinks   []func(Record)
 	now     func() time.Time
 	// IncludeContent is the configured include_content setting.
 	IncludeContent bool
@@ -94,6 +99,15 @@ type Logger struct {
 // New returns a Logger writing to ws. With no writers it discards.
 func New(includeContent bool, ws ...io.Writer) *Logger {
 	return &Logger{writers: ws, now: time.Now, IncludeContent: includeContent}
+}
+
+// AddSink calls fn with every record after it is written, in log order.
+// fn runs on the caller's goroutine while the logger is locked, so it must
+// return quickly; hand the record to a queue rather than doing I/O.
+func (l *Logger) AddSink(fn func(Record)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sinks = append(l.sinks, fn)
 }
 
 // Log writes r, filling in Time if unset. Write errors are ignored after
@@ -105,14 +119,20 @@ func (l *Logger) Log(r Record) {
 	if r.Time.IsZero() {
 		r.Time = l.now().UTC()
 	}
-	b, err := json.Marshal(r)
-	if err != nil {
-		return
+	var b []byte
+	if len(l.writers) > 0 {
+		var err error
+		if b, err = json.Marshal(r); err != nil {
+			return
+		}
+		b = append(b, '\n')
 	}
-	b = append(b, '\n')
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, w := range l.writers {
 		_, _ = w.Write(b)
+	}
+	for _, fn := range l.sinks {
+		fn(r)
 	}
 }

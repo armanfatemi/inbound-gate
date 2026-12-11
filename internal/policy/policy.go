@@ -55,6 +55,16 @@ var hiddenKinds = []string{
 	sanitize.KindRoleTokens, sanitize.KindBracketsEscaped, sanitize.KindControl,
 }
 
+// HiddenKind reports whether a modification kind counts as hidden content.
+func HiddenKind(kind string) bool {
+	for _, k := range hiddenKinds {
+		if k == kind {
+			return true
+		}
+	}
+	return false
+}
+
 type rule struct {
 	name   string
 	prg    cel.Program // nil means always matches

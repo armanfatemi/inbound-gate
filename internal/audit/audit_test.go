@@ -55,6 +55,33 @@ func TestFieldsOmitTextUnlessAsked(t *testing.T) {
 	}
 }
 
+// Sinks see every record in log order, with the time filled in and the
+// envelope attached; the envelope never reaches the JSON log.
+func TestSinksGetRecordsButEnvelopeStaysOutOfLog(t *testing.T) {
+	var buf bytes.Buffer
+	l := New(false, &buf)
+	l.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	var got []Record
+	l.AddSink(func(r Record) { got = append(got, r) })
+	l.Log(Record{Stage: StageDecided, EnvelopeID: "env_1", Envelope: []byte(`{"secret":"text"}`)})
+	l.Log(Record{Stage: StageDelivered, EnvelopeID: "env_1"})
+	if len(got) != 2 || got[0].Stage != StageDecided || got[1].Stage != StageDelivered {
+		t.Fatalf("sink got %+v", got)
+	}
+	if got[0].Time.Unix() != 1_800_000_000 || string(got[0].Envelope) != `{"secret":"text"}` {
+		t.Fatalf("sink record incomplete: %+v", got[0])
+	}
+	if strings.Contains(buf.String(), "secret") {
+		t.Fatal("envelope leaked into the audit log")
+	}
+	discard := New(false)
+	discard.AddSink(func(r Record) { got = append(got, r) })
+	discard.Log(Record{Stage: StageRejected})
+	if len(got) != 3 {
+		t.Fatal("a logger with no writers still feeds its sinks")
+	}
+}
+
 func TestMetricsHandler(t *testing.T) {
 	m := NewMetrics()
 	m.Requests.WithLabelValues("gh", "accepted").Inc()

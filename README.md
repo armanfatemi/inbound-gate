@@ -88,6 +88,12 @@ bin/gate serve --config gate.yaml
 The [quickstart](docs/quickstart.md) goes from a fresh clone to a delivered
 envelope in about ten minutes, with or without Docker.
 
+To see it working without any setup, run `make demo`. It starts a gate with
+the web UI, an example agent and a stream of sample webhooks; open
+<http://127.0.0.1:9090/ui/> and sign in with the token it prints.
+
+![The web UI's overview: counts of delivered, held, dropped and rejected events, a chart of outcomes over time, and the latest events](docs/images/ui-overview.png)
+
 ## Features
 
 - **One static binary or a 33 MB container**, one YAML file, SQLite for state.
@@ -107,6 +113,10 @@ envelope in about ten minutes, with or without Docker.
   signed delivery with retries; failures go to quarantine.
 - **Quarantine** you can list, inspect, release or drop from the CLI or an
   authenticated admin API.
+- **Web UI** (optional) on the admin listener: live events, what the policy
+  decided and whether the agent got each one, the full cleaned envelope,
+  release and drop for held events, and a read-only view of sources and
+  policy. Strict CSP, no external assets, token sign-in. See [ui.md](docs/ui.md).
 - **Audit log** of every decision as JSON lines, without payload text by
   default, plus Prometheus metrics.
 - **Deterministic**: the same payload and config always give the same
@@ -116,6 +126,7 @@ envelope in about ten minutes, with or without Docker.
 
 - [Quickstart](docs/quickstart.md)
 - [Configuration reference](docs/config.md)
+- [Web UI](docs/ui.md): enabling it, security, and adding a page
 - [Envelope contract](docs/envelope.md) and its [JSON Schema](envelope/schema.json)
 - [Threat model](docs/threat-model.md), including what the gate does not stop
 - [Design decisions](docs/decisions.md)
