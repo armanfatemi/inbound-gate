@@ -54,6 +54,7 @@ func ParseCheck(raw []byte, sourceID string) (*Config, error) {
 		}
 	}
 	src.SecretEnv, src.SecretFile, src.InsecureAllowUnsigned = "", "", true
+	src.PreviousSecretEnv, src.PreviousSecretFile = "", ""
 	src.AllowIPs, src.RateLimit, src.DeliverOverride = nil, RateLimit{}, nil
 
 	// resolve insists on a delivery target. Give it a placeholder, and

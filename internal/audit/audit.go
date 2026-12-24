@@ -18,6 +18,7 @@ import (
 const (
 	StageRejected       = "rejected"        // failed an ingress or authentication check
 	StageDuplicate      = "duplicate"       // already accepted inside the dedupe window
+	StageHandshake      = "handshake"       // the provider checked the endpoint; answered, no event
 	StageDecided        = "decided"         // policy decided; envelope queued, held or dropped
 	StageDelivered      = "delivered"       // agent accepted the envelope
 	StageDeliveryRetry  = "delivery_retry"  // an attempt failed; will retry
@@ -36,6 +37,7 @@ type Record struct {
 	DeliveryID    string                    `json:"delivery_id,omitempty"`
 	EventType     string                    `json:"event_type,omitempty"`
 	Verified      *bool                     `json:"verified,omitempty"`
+	Auth          string                    `json:"auth,omitempty"` // "token" when a shared token was accepted instead of a signature
 	Action        string                    `json:"action,omitempty"`
 	Rule          string                    `json:"rule,omitempty"`
 	Reason        string                    `json:"reason,omitempty"`

@@ -31,6 +31,7 @@ const (
 	adminToken     = "admin-token-value-9012"
 	detectorToken  = "detector-token-value-3456"
 	destSecret     = "destination-secret-value-7890"
+	previousSecret = "previous-secret-value-7890"
 )
 
 func testConfig(withToken, storeContent bool) string {
@@ -54,13 +55,25 @@ sources:
     secret_env: GH
     github:
       trusted_users: {octocat: owner}
+  - id: slack
+    kind: slack
+    secret_env: GH
+    slack:
+      trusted_users: {U0ALICE001: member}
+      trusted_bots: {A0CIBOT001: external}
+      team_trust: {T0HOME0001: contributor}
   - id: helpdesk
     kind: generic
     secret_env: GH
     signature: {header: X-Sig}
+    previous_secret_env: OLD_HELPDESK_SECRET
     event_type: {path: type}
     fields:
       - {path: body, class: authored, author_path: from, trust: external}
+  - id: tok
+    kind: generic
+    secret_env: GH
+    signature: {scheme: token, header: X-Tok}
 detectors:
   - name: phrases
     http:
@@ -95,7 +108,7 @@ type harness struct {
 
 func newHarness(t *testing.T, withToken, storeContent bool) *harness {
 	t.Helper()
-	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "DEST": destSecret, "ADMIN": adminToken}
+	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "DEST": destSecret, "ADMIN": adminToken, "OLD_HELPDESK_SECRET": previousSecret}
 	cfg, err := config.Parse([]byte(testConfig(withToken, storeContent)), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -428,12 +441,12 @@ func TestConfigViewHasNoSecrets(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, destSecret, "DEST", "pass-in-url", "query-secret", "Authorization"} {
+	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, destSecret, "DEST", "pass-in-url", "query-secret", "Authorization", previousSecret, "OLD_HELPDESK_SECRET", "secret_env"} {
 		if strings.Contains(body, secret) {
 			t.Errorf("config view contains %q", secret)
 		}
 	}
-	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `http://127.0.0.1:1/events`, `"X-Sig"`, `"to":"owners"`, `"name":"owners"`, `http://127.0.0.1:2/`, `"own_secret":true`} {
+	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"to":"owners"`, `"name":"owners"`, `http://127.0.0.1:2/`, `"own_secret":true`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("config view missing %s", want)
 		}

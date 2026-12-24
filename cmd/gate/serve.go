@@ -140,9 +140,15 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	log.Info("inbound gate started", "version", version.Version, "webhooks", ln.Addr().String(), "admin", adminLn.Addr().String(),
 		"storage", cfg.Storage.Path, "deliver_to", cfg.Deliver.URL, "policy_rules", len(cfg.Policy.Rules), "default_action", cfg.Policy.Default)
 	for _, src := range cfg.Sources {
-		log.Info("source ready", "id", src.ID, "kind", src.Kind, "path", "/in/"+src.ID, "signed", len(src.Secrets) > 0)
+		log.Info("source ready", "id", src.ID, "kind", src.Kind, "path", "/in/"+src.ID, "signed", src.Signed())
 		if src.InsecureAllowUnsigned {
 			log.Warn("source accepts unsigned requests; anyone who can reach the gate can send events", "id", src.ID)
+		}
+		if src.TokenOnly() {
+			log.Warn(tokenWarning, "id", src.ID)
+		}
+		if src.Rotating() {
+			log.Info("secret rotation active; the previous secret is accepted too", "id", src.ID)
 		}
 	}
 	if hist != nil {
