@@ -7,6 +7,11 @@ and ordinary ones for issues, comments and projects. The gate does not detect
 or prevent prompt injection: a comment that says "deploy to production" is
 delivered as text by its author. See the [threat model](threat-model.md).
 
+> **Experimental.** This source is built from Linear's documentation and has
+> been tested only with sample payloads, not with a real workspace. Try it
+> with your own events first, and
+> [report](https://github.com/armanfatemi/inbound-gate/issues) what differs.
+
 ## 1. Configure the gate
 
 ```yaml

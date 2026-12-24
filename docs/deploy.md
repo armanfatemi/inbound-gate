@@ -34,22 +34,19 @@ Keep these private:
 To use the admin listener yourself, tunnel to it: `ssh -L 9090:127.0.0.1:9090
 <host>` or `kubectl port-forward`.
 
-## v0.1.2 and newer
+## Upgrading from v0.1
 
-The image tag in the examples is `0.1.2`, the latest release. Their configs and
-the hardening work with it. These things need the next release, or a build from
-`main`:
+The examples use v0.2.0. It keeps held and waiting events, and adds what is
+missing to the database when it starts. A v0.1 config normally works as it is;
+check it with the new version's `gate validate` first.
 
-| | With v0.1.2 |
-|---|---|
-| [Reloading](config.md#reloading) | **`SIGHUP` stops the gate.** Restart it instead, and delete the `ExecReload` lines from the systemd unit. |
-| `previous_secret_file`, and `previous_secret_env` for sources | Rejected as unknown keys. Only `deliver.previous_secret_env` exists. |
-| [Named destinations](config.md#destinations), `deliver.concurrency` | Rejected as unknown keys. |
-| GitLab, Slack and Linear sources, signature schemes | Rejected. |
-| Quarantine retention and alerts, the web UI | Rejected as unknown keys. |
-| Alerts `GateConfigReloadFailed`, `GateQuarantineAlertFailed`, `GateQuarantineWaiting` | Never fire: their metrics do not exist. |
+- **Before v0.2.0, `SIGHUP` stops the gate.** Replace the binary or image and
+  restart. Use [reload](config.md#reloading) only once v0.2.0 is running.
+- **The sanitizer finds more** than in v0.1.0 and v0.1.1, so more events count
+  as `hidden_content`. [`gate test`](config.md#testing-a-config) shows what a
+  payload would get.
 
-`secret_file` for `deliver` and for sources is in v0.1.2. To build from `main`:
+To run a build of your own:
 
 ```sh
 docker build -t inbound-gate:main .      # Compose: export GATE_IMAGE=inbound-gate:main
@@ -90,7 +87,7 @@ To change the config, edit it, check it, then reload:
 
 ```sh
 docker compose exec gate gate validate --config /etc/gate/gate.yaml
-docker compose kill -s HUP gate        # not with v0.1.2: it stops, and stays stopped
+docker compose kill -s HUP gate
 ```
 
 Quarantine commands work the same way:
@@ -139,8 +136,8 @@ curl -X POST -H "Authorization: Bearer $GATE_ADMIN_TOKEN" http://127.0.0.1:9090/
 sha256sum gate.yaml       # its first 12 digits are the config_sha256 in the answer
 ```
 
-If the hash is still the old one, wait and repeat. With v0.1.2, or to change
-the admin token, use `kubectl -n inbound-gate rollout restart statefulset/gate`.
+If the hash is still the old one, wait and repeat. To change the admin token,
+use `kubectl -n inbound-gate rollout restart statefulset/gate`.
 If a rollout is stuck because the pod cannot start, fix the config, apply, and
 delete the pod.
 
@@ -161,9 +158,8 @@ sudo systemctl enable --now gate
 ```
 
 The gate can read its config but not change it, and can write only
-`/var/lib/gate`. `systemctl reload gate` checks the file, then sends `SIGHUP`;
-with v0.1.2, delete the `ExecReload` lines. `systemd-analyze security gate`
-shows what the unit still allows.
+`/var/lib/gate`. `systemctl reload gate` checks the file, then sends `SIGHUP`.
+`systemd-analyze security gate` shows what the unit still allows.
 
 Both listeners are on `127.0.0.1`, so you need a reverse proxy on the same
 machine. The [Caddyfile](../examples/deploy/compose/caddy/Caddyfile) works if

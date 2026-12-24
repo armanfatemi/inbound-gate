@@ -1,9 +1,6 @@
 # Prometheus alert rules for the gate. The thresholds are starting points.
 # They expect the scrape job to be called "inbound-gate"; see docs/deploy.md.
 #
-# Marked "after v0.1.2": the metric is not in that release, so there the alert
-# never fires, and nothing tells you so.
-#
 # Most counters appear only with their first event, already at 1. increase()
 # does not see that step, so the alerts on rare failures also look for a series
 # that did not exist a while ago ("unless ... offset").
@@ -20,7 +17,7 @@ groups:
             Webhooks are probably being lost. Not every sender tries again:
             GitHub does not, so redeliver from its webhook settings afterwards.
 
-      # After v0.1.2. Clears by itself after 15 minutes, even if the file is
+      # Clears by itself after 15 minutes, even if the file is
       # still wrong; the gate would then refuse to start with it.
       - alert: GateConfigReloadFailed
         expr: increase(gate_config_reloads_total{result="failed"}[15m]) > 0
@@ -59,7 +56,7 @@ groups:
           description: >-
             Repair the agent, then release them with "gate quarantine release".
 
-      # After v0.1.2. Alerts about held events are not arriving, so nobody may
+      # Alerts about held events are not arriving, so nobody may
       # know that something waits.
       - alert: GateQuarantineAlertFailed
         expr: >-
@@ -71,7 +68,7 @@ groups:
           summary: "Quarantine alerts to {{ $labels.target }} are failing"
           description: Check the target's URL, and look at the quarantine yourself.
 
-      # After v0.1.2. Matters most with quarantine.retention, which deletes
+      # Matters most with quarantine.retention, which deletes
       # events nobody looked at. Keep this well below it.
       - alert: GateQuarantineWaiting
         expr: gate_quarantine_oldest_age_seconds > 86400

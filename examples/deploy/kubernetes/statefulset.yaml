@@ -26,8 +26,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: gate
-          # 0.1.2 runs this config but cannot reload it; see docs/deploy.md.
-          image: ghcr.io/armanfatemi/inbound-gate:0.1.2
+          image: ghcr.io/armanfatemi/inbound-gate:0.2.0
           ports:
             - {name: webhooks, containerPort: 8080}
             - {name: admin, containerPort: 9090}

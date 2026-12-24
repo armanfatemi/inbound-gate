@@ -111,8 +111,7 @@ checks on the event that started the run:
 Without a config it delivers only events whose every author is a collaborator
 or higher and that hide nothing. Read [docs/github-actions.md](docs/github-actions.md)
 first: it covers permissions, pull requests from forks, and what this does not
-stop. The action is newer than v0.1.2, so for now it builds the gate from
-source.
+stop. It needs v0.2.0 or later.
 
 ## Features
 
@@ -129,8 +128,10 @@ source.
 - **Slack adapter** for the Events API: messages, mentions, edits, files and
   link previews, with trust you assign to member, app and workspace ids. See
   [slack.md](docs/slack.md).
-- **Linear adapter** for agent sessions, issues, comments and projects, with
-  trust you assign to user and workspace ids. See [linear.md](docs/linear.md).
+- **Linear adapter** (experimental) for agent sessions, issues, comments and
+  projects, with trust you assign to user and workspace ids. It is built from
+  Linear's documentation and not yet tested with a real workspace. See
+  [linear.md](docs/linear.md).
 - **Secret rotation** without downtime for every source.
 - **Config reload** without a restart, on `SIGHUP` or through the admin API. A
   config with a mistake is refused whole and the running one stays in use. See
@@ -219,7 +220,7 @@ To publish a release, see [docs/releasing.md](docs/releasing.md).
 
 ## Status
 
-v0.1.2. Webhooks only. Gating MCP tool results and other agent inputs is
+v0.2.0. Webhooks only. Gating MCP tool results and other agent inputs is
 not part of this release. See [ROADMAP.md](ROADMAP.md).
 
 ## Licence
