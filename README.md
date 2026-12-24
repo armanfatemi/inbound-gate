@@ -94,6 +94,26 @@ the web UI, an example agent and a stream of sample webhooks; open
 
 ![The web UI's overview: counts of delivered, held, dropped and rejected events, a chart of outcomes over time, and the latest events](docs/images/ui-overview.png)
 
+## In GitHub Actions, without a server
+
+If your agent runs inside a GitHub Actions workflow, one step runs the same
+checks on the event that started the run:
+
+```yaml
+- id: gate
+  uses: armanfatemi/inbound-gate@FULL_COMMIT_SHA
+- if: steps.gate.outputs.deliver == 'true'
+  env:
+    ENVELOPE: ${{ steps.gate.outputs.envelope-path }}
+  run: ./run-agent "$ENVELOPE"
+```
+
+Without a config it delivers only events whose every author is a collaborator
+or higher and that hide nothing. Read [docs/github-actions.md](docs/github-actions.md)
+first: it covers permissions, pull requests from forks, and what this does not
+stop. The action is newer than v0.1.0, so for now it builds the gate from
+source.
+
 ## Features
 
 - **One static binary or a 33 MB container**, one YAML file, SQLite for state.
@@ -129,12 +149,14 @@ the web UI, an example agent and a stream of sample webhooks; open
 
 - [Quickstart](docs/quickstart.md)
 - [Configuration reference](docs/config.md)
+- [GitHub Actions](docs/github-actions.md): gating an agent that runs in a workflow
 - [Web UI](docs/ui.md): enabling it, security, and adding a page
 - [Envelope contract](docs/envelope.md) and its [JSON Schema](envelope/schema.json)
 - [Threat model](docs/threat-model.md), including what the gate does not stop
 - [Design decisions](docs/decisions.md)
 - Examples: [consumers](examples/consumers) in Go, TypeScript and Python,
   [GitHub issue agent](examples/github-issue-agent),
+  [GitHub Actions workflow](examples/github-actions),
   [regex detector](examples/detector-regex),
   [attack corpus](testdata/attacks)
 
@@ -145,6 +167,7 @@ the web UI, an example agent and a stream of sample webhooks; open
 | `gate serve` | Run the gate. |
 | `gate validate` | Check a config and print its routes and rules. |
 | `gate test` | Run a payload through the gate without side effects. |
+| `gate check` | Decide on the event of a GitHub Actions run, without a server. |
 | `gate quarantine list\|show\|release\|drop` | Work with held events, by id or by filter. |
 | `gate send` | Sign a payload as a source would and post it, for local testing. |
 | `gate init` | Print a starter config. |
