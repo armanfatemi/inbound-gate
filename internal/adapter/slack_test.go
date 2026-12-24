@@ -105,15 +105,16 @@ func TestSlackFixtures(t *testing.T) {
 		{"message.message_deleted", "message.message_deleted", "Ev0DELETED1",
 			[]string{"event.previous_message.text|U0ALICE001|member|Oops, wrong channel"},
 			map[string]any{"event.deleted_ts": "1760000005.000100"}},
+		// Slack names no workspace for the author of these two, so team_trust does not apply.
 		{"message.thread_broadcast", "message.thread_broadcast", "Ev0THREADB1",
-			[]string{"event.root.text|U0BOB00001|member|Shall we ship?", "event.text|U0ALICE001|member|Agreed"},
+			[]string{"event.root.text|U0BOB00001|member|Shall we ship?", "event.text|U0ALICE001|unknown|Agreed"},
 			map[string]any{"event.root.user": "U0BOB00001"}},
 		{"message.file_share", "message.file_share", "Ev0FILES001",
 			[]string{
-				"event.files[0].name|U0ALICE001|member|error.log",
+				"event.files[0].name|U0ALICE001|unknown|error.log",
 				"event.files[0].preview||unknown|ERROR disk full",
-				"event.files[0].title|U0ALICE001|member|Error log from prod",
-				"event.text|U0ALICE001|member|Logs attached",
+				"event.files[0].title|U0ALICE001|unknown|Error log from prod",
+				"event.text|U0ALICE001|unknown|Logs attached",
 			},
 			map[string]any{"event.files.id": []any{"F0LOG00001", "F0CONNECT1"}}},
 		{"message.unfurl", "message", "Ev0UNFURL01",
@@ -354,6 +355,7 @@ func TestSlackStructuralMustBeIdentifiers(t *testing.T) {
 
 func TestSlackFilesFromElsewhere(t *testing.T) {
 	doc := slackFixture(t, "message.file_share")
+	at(doc, "event")["team"] = "T0HOME0001"
 	files := []any{
 		map[string]any{"id": "F1", "user": "U0ALICE001", "title": "linked doc", "is_external": true},
 		map[string]any{"id": "F2", "user": "U0ALICE001", "title": "Re: invoice", "filetype": "email", "plain_text": "mail body"},
@@ -464,6 +466,7 @@ func TestSlackFileEditors(t *testing.T) {
 		src := slackSource()
 		src.Slack.TrustedUsers = map[string]string{"U0BOB00001": "collaborator"}
 		doc := slackFixture(t, "message.file_share")
+		at(doc, "event")["team"] = "T0HOME0001"
 		file := at(doc, "event")["files"].([]any)[0].(map[string]any)
 		for k, v := range c.set {
 			file[k] = v

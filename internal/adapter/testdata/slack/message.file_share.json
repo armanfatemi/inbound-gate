@@ -6,7 +6,6 @@
   "api_app_id": "A0AGENT001",
   "event": {
     "user": "U0ALICE001",
-    "team": "T0HOME0001",
     "channel": "C0GENERAL1",
     "type": "message",
     "subtype": "file_share",

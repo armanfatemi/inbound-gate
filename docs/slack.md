@@ -39,6 +39,11 @@ last rule leaves it in quarantine. To deliver it by the sender's trust, with
 the rest still labelled `unknown`, use
 `fields.exists(f, f.name == "event.text" && trust_at_least(f.trust, "collaborator"))`.
 
+With `team_trust`, a message with a file and a thread reply that is also sent
+to the channel are still by an `unknown` author, because Slack does not say
+which workspace the author belongs to. List people in `trusted_users` if the
+agent has to act on these.
+
 [config.md](config.md#slack-sources) lists every setting and how trust is
 decided.
 

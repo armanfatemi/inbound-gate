@@ -450,7 +450,10 @@ say so. Names are never used, since people choose them. For a person:
    lowest result counts. An unlisted workspace gives `external`. In a channel
    shared with another organisation, `team` alone is not accepted as proof;
    nor is it when the event does not say whether the channel is shared.
-3. With no workspace named, the author is `unknown`.
+3. With no workspace named, the author is `unknown`. Slack names none for a
+   message with a file (`message.file_share`) or a thread reply that is also
+   sent to the channel (`message.thread_broadcast`), so `team_trust` does not
+   cover these. `trusted_users` does.
 
 `team_trust` includes guests of that workspace, because events do not mark
 them. The workspace that received the event (`team_id`) is never used for
