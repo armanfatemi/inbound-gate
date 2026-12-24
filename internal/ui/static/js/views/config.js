@@ -17,7 +17,7 @@ function sourcePanel(src, count) {
     h("div", { class: "panel-head" },
       h("div", { class: "source-head" },
         h("h2", {}, src.id),
-        h("span", { class: "chip" }, { github: "GitHub", slack: "Slack" }[src.kind] || "Generic"),
+        h("span", { class: "chip" }, { github: "GitHub", gitlab: "GitLab", slack: "Slack" }[src.kind] || "Generic"),
         h("span", { class: "endpoint" }, "POST " + src.path),
         src.signed ? h("span", { class: "chip good" }, icon("lock", 12), "Signed")
           : src.token_only ? h("span", { class: "chip warn" }, icon("alert", 12), "Token only: the body is not signed")
@@ -47,6 +47,7 @@ function sourcePanel(src, count) {
         trustRow("Trusted users", src.trusted_users),
         trustRow("Trusted bots", src.trusted_bots),
         trustRow("Trust by workspace", src.team_trust),
+        src.agent_users && src.agent_users.length ? ["The agent's own users", src.agent_users.map((id) => h("code", {}, id))] : null,
         src.extra_structural && src.extra_structural.length ? ["Extra structural", src.extra_structural.map((p) => h("code", {}, p))] : null,
       ]))),
     src.fields && src.fields.length ? h("div", { class: "table-wrap" }, h("table", { class: "data", "aria-label": `Field mapping for ${src.id}` },

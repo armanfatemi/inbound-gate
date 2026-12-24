@@ -32,6 +32,7 @@ type sourceView struct {
 	TrustedUsers    map[string]string `json:"trusted_users,omitempty"`
 	TrustedBots     map[string]string `json:"trusted_bots,omitempty"`
 	TeamTrust       map[string]string `json:"team_trust,omitempty"`
+	AgentUsers      []string          `json:"agent_users,omitempty"`
 	ExtraStructural []string          `json:"extra_structural,omitempty"`
 	EventType       *locatorView      `json:"event_type,omitempty"`
 	DeliveryID      *locatorView      `json:"delivery_id,omitempty"`
@@ -180,6 +181,14 @@ func viewSource(src *config.Source) sourceView {
 			v.Signature = &signatureView{Header: "X-Slack-Signature", Algorithm: "sha256", Encoding: "hex", TimestampHeader: "X-Slack-Request-Timestamp", Tolerance: "5m"}
 		}
 		v.TrustedUsers, v.TrustedBots, v.TeamTrust = src.Slack.TrustedUsers, src.Slack.TrustedBots, src.Slack.TeamTrust
+	case config.KindGitLab:
+		if sig := src.Signature; len(src.Secrets) > 0 {
+			v.Signature = &signatureView{Scheme: sig.Scheme, Header: sig.Header, Algorithm: sig.Algorithm, Encoding: sig.Encoding, TimestampHeader: sig.TimestampHeader}
+			if sig.Tolerance > 0 {
+				v.Signature.Tolerance = shortDuration(sig.Tolerance.D())
+			}
+		}
+		v.TrustedUsers, v.AgentUsers = src.GitLab.TrustedUsers, src.GitLab.AgentUsers
 	case config.KindGeneric:
 		sig := src.Signature
 		if len(src.Secrets) > 0 {

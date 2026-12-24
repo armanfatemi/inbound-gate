@@ -39,6 +39,26 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Slack blocks are left out only when they repeat the text.** Delivering
   both every time would double each message; choosing one would hide content
   that an app shows in only one of them.
+- **GitLab trust is configured, by numeric user id.** Payloads carry no role.
+  Usernames can be changed and then taken by someone else, so the config
+  refuses them instead of accepting them with a warning.
+- **GitLab's `user` never sets the trust of a text.** It is whoever labelled,
+  merged or closed something, and after a note is edited it is the note's
+  author and not the editor. Authors come from `author_id`, known editors can
+  only lower the trust, and an editor the payload does not name makes the text
+  `unknown`. For titles this is stricter than needed: GitLab only says who last
+  changed anything.
+- **Confidential GitLab events have their own types**, following GitLab's
+  `event_type`. A rule written for `issue.open` then holds a confidential
+  issue instead of passing it to an agent that may answer in public.
+- **The GitLab event type comes from the body.** GitLab signs the message id,
+  the timestamp and the body, but not `X-Gitlab-Event`.
+- **The GitLab scheme has no default.** Trying the signature first and then the
+  secret token, as GitLab suggests for migrations, would let a sender choose
+  the weaker check by leaving the signature out.
+- **A merge request's last commit message is dropped**, not delivered. Its
+  author is unverified, so it would make `min_trust` of every merge request
+  `unknown`.
 - **Handshakes are an adapter result, not a special source.** An adapter may
   return a reply instead of an event. The gate sends it only for a verified
   request, as `text/plain`, and writes one audit line. The web UI's history

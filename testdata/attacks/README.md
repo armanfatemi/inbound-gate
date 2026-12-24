@@ -3,7 +3,7 @@
 Each file in `cases/` is one attack modelled on a published technique, sent
 to the gate over HTTP with the policy in `gate.yaml` (the `gate init` starter
 config plus a rule for outside pull requests, a Slack source and a rule for its
-mentions). `TestAttackCorpus` in
+mentions, and a GitLab source and a rule for its issues). `TestAttackCorpus` in
 `internal/gate/attacks_test.go` runs them all in CI:
 
 ```sh
@@ -25,14 +25,15 @@ the agent's own design can keep it from being obeyed.
   "name": "hidden-html-comment",       // must match the file name
   "description": "what the attack does",
   "pattern": "the published technique it is modelled on",
-  "source": "slack",                   // optional: github (default) or slack
-  "event": "issues",                   // X-GitHub-Event; not used for slack
+  "source": "slack",                   // optional: github (default), slack or gitlab
+  "event": "issues",                   // X-GitHub-Event; not used for slack and gitlab
   "payload": { ... },                  // the webhook body, signed by the runner
   "raw": "...",                        // instead of payload: a body sent as is
   "pad_body_to": 1126400,              // optional: pad issue.body to this many bytes
-  "signature": "tampered",             // optional: sign, then alter the body
+  "signature": "tampered",             // optional: sign, then alter the body; or "token" (gitlab):
+                                       // send the secret token without a signature
   "replay": true,                      // optional: send again with a new delivery id (github)
-                                       // or a new timestamp, as Slack's retries do (slack)
+                                       // or a new timestamp, as retries do (slack, gitlab)
   "expect": {
     "status": 202,                     // HTTP status the sender gets
     "action": "quarantine",            // for 202: deliver or quarantine
@@ -53,7 +54,7 @@ has verified their signature; quarantined ones are read from quarantine.
 ## Trying one by hand
 
 ```sh
-export GITHUB_WEBHOOK_SECRET=x SLACK_SIGNING_SECRET=x GATE_DELIVERY_SECRET=y
+export GITHUB_WEBHOOK_SECRET=x SLACK_SIGNING_SECRET=x GITLAB_SIGNING_TOKEN=whsec_eA== GATE_DELIVERY_SECRET=y
 jq .payload testdata/attacks/cases/hidden-html-comment.json |
   gate test --config testdata/attacks/gate.yaml --source github --event issues --payload -
 ```

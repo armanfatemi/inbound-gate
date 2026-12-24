@@ -25,8 +25,8 @@ If you deploy the gate, you still have to:
 
 ## What the gate is for
 
-The gate sits between event sources (GitHub, Slack, or any signed JSON webhook
-through the generic adapter) and an agent. It is a boundary of a narrow kind:
+The gate sits between event sources (GitHub, GitLab, Slack, or any signed JSON
+webhook through the generic adapter) and an agent. It is a boundary of a narrow kind:
 it makes sure that what reaches the agent is authentic, fresh, cleaned and
 labelled, and that a policy you wrote, not the payload, decides what reaches
 the agent at all.
@@ -45,7 +45,7 @@ the agent at all.
 | Floods | Rate limits per source and client address, checked before the signature (429), and IP allow-lists (403). Cleaning work per field is bounded, and HTML is tokenized in linear time. |
 | Text a human cannot see | HTML comments, hidden elements, invisible and bidirectional Unicode, tag characters, variation-selector runs, chat-template role tokens and hidden Markdown are removed, and each removal is reported in the envelope's `modifications`. The starter policy quarantines any event where this happened. |
 | Authored text posing as metadata | Adapters split each payload into `event.structural` (values the provider generated, such as numbers, ids and logins) and `untrusted` (anything a person typed, including issue titles, branch names and commit messages). Hidden characters are removed from structural values as well, and reported. Unknown GitHub fields are dropped. |
-| Trust confusion | Each field carries its own author and trust. `min_trust` is the lowest trust among all fields, so a maintainer's text never lends trust to an outsider's comment on it. |
+| Trust confusion | Each field carries its own author and trust. `min_trust` is the lowest trust among all fields, so a maintainer's text never lends trust to an outsider's comment on it. For GitLab, someone who labels, merges or edits another person's text does not lend it their trust either. |
 | Unreviewed events | Anything no rule matches goes to quarantine (`policy.default: quarantine`). Errors while evaluating a rule also quarantine. |
 | Lost events | Decisions are committed to SQLite before the sender gets 202; delivery is retried with backoff and failed deliveries land in quarantine. |
 
@@ -86,6 +86,16 @@ modelled on published attacks, and runs in CI.
 - **Label-like names chosen by maintainers.** Label and discussion category
   names stay structural because only people with triage rights create them;
   they are cleaned of hidden characters but not otherwise checked.
+- **Earlier edits in GitLab.** An event names the author and the latest editor
+  of a text, not everyone in between. If a less trusted member changes a
+  trusted person's issue and that person edits it again, the text counts as
+  the trusted person's. For titles, GitLab does not even name the latest
+  editor; the gate assumes whoever last changed the issue.
+- **GitLab branches made by others.** A merge request's source branch name has
+  the trust of the merge request's author, who chose the branch but may not
+  have named it.
+- **Changes to GitLab roles.** `gitlab.trusted_users` is a list you keep. It
+  does not notice when someone leaves the project.
 - **Guests and compromised accounts in a Slack workspace.** Slack events do not
   say that an author is a guest, so `slack.team_trust` covers guests as well.
   List people in `trusted_users` where that matters.
@@ -95,8 +105,8 @@ modelled on published attacks, and runs in CI.
 - **A compromised or malicious source.** If the provider itself, or someone
   holding the webhook secret, sends a crafted payload with valid signatures,
   structural values can lie. Trust comes from the provider's own fields (for
-  GitHub, `author_association` and your `trusted_users`; for Slack, only the ids
-  in your config).
+  GitHub, `author_association` and your `trusted_users`; for GitLab and Slack, only
+  the ids in your config).
 - **Trusted authors.** A maintainer's account can be compromised, and a
   maintainer can paste untrusted text. Trust levels describe who wrote the text,
   not whether it is safe.

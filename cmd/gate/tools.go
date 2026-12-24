@@ -98,7 +98,7 @@ Examples:
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
 	headersFile := fs.String("headers", "", "file with request headers: a JSON object or 'Name: value' lines")
-	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; slack payloads name their own event)")
+	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; gitlab and slack payloads name their own event)")
 	verify := fs.Bool("verify", false, "check the signature in the headers instead of skipping it")
 	expect := fs.String("expect", "", "exit with status 1 unless the action is this (deliver, drop, quarantine, rejected, handshake)")
 	asJSON := fs.Bool("json", false, "print only the envelope as JSON")
@@ -272,7 +272,7 @@ Example:
 	cfgPath := configFlag(fs)
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
-	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones; not used for slack")
+	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones; not used for gitlab and slack")
 	target := fs.String("url", "", "gate base URL (default: from server.listen)")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -308,6 +308,9 @@ Example:
 		}
 		req.Header.Set("X-GitHub-Event", *event)
 		req.Header.Set("X-GitHub-Delivery", randomID())
+	case config.KindGitLab:
+		// The delivery id of token sources. The body names the event.
+		req.Header.Set("Idempotency-Key", randomID())
 	case config.KindSlack:
 		// The signature headers are all it needs.
 	default:

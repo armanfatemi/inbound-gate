@@ -1,5 +1,6 @@
 # Attack corpus configuration: the starter config (gate init) plus a rule for
-# outside pull requests, a Slack source and a rule for its mentions.
+# outside pull requests, a Slack source and a rule for its mentions, and a
+# GitLab source and a rule for its issues.
 # Inbound Gate configuration.
 # Full reference: https://github.com/armanfatemi/inbound-gate/blob/main/docs/config.md
 #
@@ -31,6 +32,12 @@ sources:
     secret_env: SLACK_SIGNING_SECRET
     slack:
       team_trust: {T0HOME0001: member}
+  - id: gitlab
+    kind: gitlab
+    secret_env: GITLAB_SIGNING_TOKEN
+    signature: {scheme: standard-webhooks}
+    gitlab:
+      trusted_users: {101: member, 102: collaborator}
 
 # Rules run in order; the first match decides. Anything no rule matches is
 # held in quarantine, where you can release it with `gate quarantine`.
@@ -61,4 +68,8 @@ policy:
 
     - name: slack-mentions
       when: event.type == "app_mention"
+      action: deliver
+
+    - name: gitlab-issues
+      when: source.kind == "gitlab" && event.type in ["issue.open", "issue.update", "note.issue"]
       action: deliver
