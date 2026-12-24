@@ -1,0 +1,67 @@
+# /etc/systemd/system/gate.service. See docs/deploy.md for the user and files.
+[Unit]
+Description=Inbound Gate
+Documentation=https://github.com/armanfatemi/inbound-gate
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=gate
+Group=gate
+# Optional, for *_env settings such as GATE_ADMIN_TOKEN. Changing it needs a
+# restart; secrets in files only need a reload.
+EnvironmentFile=-/etc/gate/gate.env
+ExecStart=/usr/local/bin/gate serve --config /etc/gate/gate.yaml
+# v0.1.0 cannot reload: there, SIGHUP stops the gate. Delete both lines if you
+# run it. With a newer gate, the first line keeps a broken file from being sent.
+ExecReload=/usr/local/bin/gate validate --config /etc/gate/gate.yaml
+ExecReload=/bin/kill -HUP $MAINPID
+# "always", because systemd counts death by SIGHUP as a clean exit.
+Restart=always
+RestartSec=5
+# Let a delivery in progress finish.
+TimeoutStopSec=30
+
+# The database, in /var/lib/gate. Nothing else is writable.
+StateDirectory=gate
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/gate
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RemoveIPC=yes
+
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+# A detector run as a command (detectors[].exec) gets all these limits too.
+# This is the one most likely to break it, if its language compiles at run time.
+MemoryDenyWriteExecute=yes
+
+MemoryMax=512M
+TasksMax=200
+
+[Install]
+WantedBy=multi-user.target

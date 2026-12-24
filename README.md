@@ -167,6 +167,8 @@ source.
 
 - [Quickstart](docs/quickstart.md)
 - [Configuration reference](docs/config.md)
+- [Deploying](docs/deploy.md): Docker Compose with TLS, Kubernetes, systemd,
+  alert rules, backups and upgrades
 - [GitLab](docs/gitlab.md): creating the webhook and what the agent receives
 - [Slack](docs/slack.md): creating the app and what the agent receives
 - [Linear](docs/linear.md): agent sessions and other webhooks, with example rules
@@ -179,6 +181,7 @@ source.
   [GitHub issue agent](examples/github-issue-agent),
   [GitHub Actions workflow](examples/github-actions),
   [regex detector](examples/detector-regex),
+  [deployment files](examples/deploy),
   [attack corpus](testdata/attacks)
 
 ## Commands

@@ -1,0 +1,21 @@
+# kubectl kustomize examples/deploy/kubernetes    # look first
+# kubectl apply -k examples/deploy/kubernetes
+#
+# Or use this directory as a base: list it under "resources" in your own
+# kustomization.yaml and patch what differs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: inbound-gate
+resources:
+  - namespace.yaml
+  - statefulset.yaml
+  - services.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: gate-config
+    files: [gate.yaml]
+generatorOptions:
+  # A fixed name, so a change reaches the running pod's volume and can be
+  # reloaded. With a hash in the name every change would be a restart.
+  disableNameSuffixHash: true
