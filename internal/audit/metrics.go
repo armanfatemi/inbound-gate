@@ -18,6 +18,7 @@ type Metrics struct {
 	Decisions *prometheus.CounterVec   // policy decisions by source, action and rule
 	Latency   *prometheus.HistogramVec // time from request to response by source
 	Delivery  *prometheus.CounterVec   // delivery attempts by result
+	ByDest    *prometheus.CounterVec   // the same attempts by destination and result
 	Outbox    prometheus.Gauge         // envelopes waiting for delivery
 	Detector  *prometheus.HistogramVec // detector latency by detector
 	Notify    *prometheus.CounterVec   // quarantine alerts by target and result
@@ -46,6 +47,11 @@ func NewMetrics() *Metrics {
 			Name: "gate_delivery_attempts_total",
 			Help: "Delivery attempts to the agent by result (delivered, retry, failed).",
 		}, []string{"result"}),
+		// A separate metric, so gate_delivery_attempts_total keeps its series.
+		ByDest: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gate_destination_attempts_total",
+			Help: "Delivery attempts by destination (a name from the config, default, or unknown for one since removed) and result.",
+		}, []string{"destination", "result"}),
 		Outbox: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "gate_outbox_depth",
 			Help: "Envelopes waiting for delivery.",
@@ -60,7 +66,7 @@ func NewMetrics() *Metrics {
 			Help: "Quarantine alert messages by target and result (sent, retry, failed).",
 		}, []string{"target", "result"}),
 	}
-	r.MustRegister(m.Requests, m.Decisions, m.Latency, m.Delivery, m.Outbox, m.Detector, m.Notify)
+	r.MustRegister(m.Requests, m.Decisions, m.Latency, m.Delivery, m.ByDest, m.Outbox, m.Detector, m.Notify)
 	return m
 }
 

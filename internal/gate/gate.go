@@ -147,6 +147,9 @@ type Outcome struct {
 	Reason   string
 	Reply    string // plain text to answer a handshake with
 	Envelope *envelope.Envelope
+	// Destination is where a delivered event goes: a name from the config's
+	// destinations, or config.DefaultDestination.
+	Destination string
 }
 
 // Accepted reports whether the sender should consider the webhook received.
@@ -257,7 +260,8 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 		Fields: env.Untrusted, Detectors: env.Detectors, BodyBytes: len(in.Body),
 	})
 	if len(failedClosed) > 0 && d.Action == envelope.ActionDeliver {
-		d = policy.Decision{Rule: "detector-error", Action: envelope.ActionQuarantine,
+		// Keep the destination the policy chose, so a release goes there.
+		d = policy.Decision{Rule: "detector-error", Action: envelope.ActionQuarantine, To: d.To,
 			Reason: "detector failed with on_error: quarantine: " + strings.Join(failedClosed, ", ")}
 	}
 	env.Policy = envelope.Decision{Rule: d.Rule, Action: d.Action, Reason: d.Reason}
@@ -277,9 +281,16 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	rec.Fields = audit.Fields(env.Untrusted, g.audit.IncludeContent)
 	rec.Redacted = env.Policy.Redacted
 	rec.Detectors = env.Detectors
+	lane := store.Lane{Destination: d.To}
+	if d.To == "" {
+		lane.URL = src.cfg.DeliverURL
+	}
+	if d.Action == envelope.ActionDeliver {
+		rec.Destination = destinationName(lane)
+	}
 
 	if in.DryRun {
-		return Outcome{Status: src.cfg.AcceptedStatus(), Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
+		return Outcome{Status: src.cfg.AcceptedStatus(), Stage: audit.StageDecided, Reason: d.Reason, Envelope: env, Destination: rec.Destination}
 	}
 
 	// 7. Record durably, then answer the sender.
@@ -289,7 +300,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	}
 	c := store.Commit{
 		Source: src.cfg.ID, Keys: keys, DedupeAfter: after, At: received, Action: string(d.Action),
-		EnvelopeID: env.EnvelopeID, EventType: ev.Type, Rule: d.Rule, URL: src.cfg.DeliverURL, Envelope: raw, Reason: d.Reason,
+		EnvelopeID: env.EnvelopeID, EventType: ev.Type, Rule: d.Rule, Destination: lane.Destination, URL: lane.URL, Envelope: raw, Reason: d.Reason,
 	}
 	if d.Action == envelope.ActionQuarantine && src.cfg.Sanitize.RetainOriginal {
 		c.Original = in.Body
@@ -312,7 +323,15 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	g.metrics.Requests.WithLabelValues(src.cfg.ID, "accepted").Inc()
 	g.metrics.Decisions.WithLabelValues(src.cfg.ID, string(d.Action), d.Rule).Inc()
 	g.metrics.Latency.WithLabelValues(src.cfg.ID).Observe(time.Since(start).Seconds())
-	return Outcome{Status: src.cfg.AcceptedStatus(), Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
+	return Outcome{Status: src.cfg.AcceptedStatus(), Stage: audit.StageDecided, Reason: d.Reason, Envelope: env, Destination: rec.Destination}
+}
+
+// destinationName is what audit records call a lane.
+func destinationName(l store.Lane) string {
+	if l.Destination == "" {
+		return config.DefaultDestination
+	}
+	return l.Destination
 }
 
 // minTrust is the lowest trust among the fields, as policy rules see it.

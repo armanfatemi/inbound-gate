@@ -19,7 +19,9 @@ If you deploy the gate, you still have to:
    public should not also hold credentials that can push code, send email or
    read private data without a human in the loop. This "lethal trifecta" of
    private data, untrusted content and a way to send data out is the condition
-   for the published exfiltration attacks. The gate cannot break it for you.
+   for the published exfiltration attacks. The gate cannot break it for you,
+   but it can help you split the work: see
+   [Separate agents by trust](#separate-agents-by-trust).
 3. **Verify the envelope signature** on every delivery, before reading
    anything in it.
 
@@ -51,6 +53,40 @@ the agent at all.
 
 The [attack corpus](../testdata/attacks) has a fixture for each of these,
 modelled on published attacks, and runs in CI.
+
+## Separate agents by trust
+
+The most useful thing a policy can do is decide **which** agent sees an
+event. With named [destinations](config.md#destinations), events written only
+by maintainers can go to an agent that may push code, and everyone else's to
+one that can do little more than label an issue. An instruction hidden in an
+outsider's issue may still fool the restricted agent, but that agent has
+nothing worth stealing and no way to do much harm.
+
+What makes this hold:
+
+- **A secret per destination.** The gate signs each envelope with the secret
+  of the destination it is for, looked up when it is sent. If the restricted
+  agent is taken over, its secret does not let it forge an envelope the
+  maintainer agent accepts, or replay one of its own there. With a shared
+  secret it could do both; `gate validate` and the start-up log say when
+  secrets are shared.
+- **No fallback.** If a destination disappears from the config, its queued and
+  held events stay in quarantine. They are never sent to the default or signed
+  with another secret.
+- **No redirects.** An agent cannot pass its envelopes on to another host by
+  answering with a redirect.
+
+What it does not do:
+
+- It routes by who wrote the text, not by whether the text is safe. A
+  maintainer can paste an attacker's words, and an account can be stolen.
+- It does not keep the agents apart. If the restricted agent can write
+  somewhere the privileged one reads (a comment, a label, a shared file), that
+  text reaches the privileged agent as if it were trusted.
+- Releasing an event that a rule held sends it to the source's default
+  destination. Make the default the least privileged agent, or choose with
+  `gate quarantine release --to`.
 
 ## What this does not stop
 
@@ -122,8 +158,9 @@ GitHub / sender ──signed──▶ gate ──signed envelope──▶ agent 
                                                          be least-privilege)
 ```
 
-Secrets: one webhook secret per source (two while it is being rotated), one delivery secret shared with the
-agent, and an optional admin token. All come from environment variables or
+Secrets: one webhook secret per source (two while it is being rotated), one
+delivery secret shared with each agent (destinations without their own use the
+default one), and an optional admin token. All come from environment variables or
 files, never from the config file. Rotate the delivery secret with
 `previous_secret_env`: the gate signs with both while consumers move over.
 Rotate a source's webhook secret with its own `previous_secret_env` or

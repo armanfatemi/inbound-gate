@@ -57,12 +57,22 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) err
 			fmt.Fprintf(stdout, "Warning:   %s: %s\n", s.ID, tokenWarning)
 		}
 	}
-	fmt.Fprintf(stdout, "Deliver:   %s\n", cfg.Deliver.URL)
+	fmt.Fprintf(stdout, "Deliver:   %s\n", config.SafeURL(cfg.Deliver.URL))
+	for _, name := range cfg.DestinationNames() {
+		signing := "own signing secret"
+		if with := sharedSecret(cfg, name); len(with) > 0 {
+			signing = "SHARES a signing secret with " + strings.Join(with, ", ")
+		}
+		fmt.Fprintf(stdout, "  to %-21s %s (%s)\n", name, config.SafeURL(cfg.Destinations[name].URL), signing)
+	}
 	fmt.Fprintf(stdout, "Policy:    %d rules, default %s\n", len(cfg.Policy.Rules), cfg.Policy.Default)
 	for _, r := range cfg.Policy.Rules {
 		when := r.When
 		if when == "" {
 			when = "(always)"
+		}
+		if r.To != "" {
+			when += "  -> " + r.To
 		}
 		fmt.Fprintf(stdout, "  %-24s %-10s %s\n", r.Name, r.Action, when)
 	}
@@ -155,7 +165,7 @@ Examples:
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(out.Envelope)
 	} else {
-		printTestResult(stdout, src, out, *verify)
+		printTestResult(stdout, cfg, src, out, *verify)
 	}
 	if *expect != "" && *expect != action {
 		return fmt.Errorf("expected %s, got %s", *expect, action)
@@ -166,7 +176,7 @@ Examples:
 	return nil
 }
 
-func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify bool) {
+func printTestResult(w io.Writer, cfg *config.Config, src *config.Source, out gate.Outcome, verify bool) {
 	sig := "skipped (use --verify to check it)"
 	if verify {
 		sig = "verified"
@@ -191,6 +201,13 @@ func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify b
 		reason = "-"
 	}
 	fmt.Fprintf(tw, "decision:\t%s, rule %q, reason: %s\n", strings.ToUpper(string(e.Policy.Action)), e.Policy.Rule, reason)
+	if out.Destination != "" {
+		url := src.DeliverURL
+		if d := cfg.Destinations[out.Destination]; d != nil {
+			url = d.URL
+		}
+		fmt.Fprintf(tw, "destination:\t%s (%s)\n", out.Destination, config.SafeURL(url))
+	}
 	for _, d := range e.Detectors {
 		if d.Error != "" {
 			fmt.Fprintf(tw, "detector:\t%s failed: %s\n", d.Detector, d.Error)

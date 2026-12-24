@@ -17,9 +17,12 @@ type Quarantined struct {
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
-	URL        string    `json:"-"`
-	Envelope   []byte    `json:"-"` // empty once the stored text was deleted
-	Original   []byte    `json:"-"`
+	// Destination is where a release sends it: a named destination, or ""
+	// for its source's default.
+	Destination string `json:"destination,omitempty"`
+	URL         string `json:"-"` // the default's address when it was held
+	Envelope    []byte `json:"-"` // empty once the stored text was deleted
+	Original    []byte `json:"-"`
 }
 
 // HeldSince is when the event was last put in quarantine. A released event
@@ -44,39 +47,6 @@ const (
 func ruleOf(envelope string) string {
 	text := "CAST(" + envelope + " AS TEXT)"
 	return "CASE WHEN json_valid(" + text + ") THEN COALESCE(json_extract(" + text + ", '$.policy.rule'), '') ELSE '' END"
-}
-
-// migrate upgrades databases written by older versions. v0.1.0 had no rule
-// column; it is filled in from the stored envelopes. The server and the CLI
-// may open the file at the same time, so the check is repeated under the
-// write lock.
-func migrate(db *sql.DB) error {
-	type querier interface {
-		QueryRow(string, ...any) *sql.Row
-	}
-	hasRule := func(q querier) (bool, error) {
-		var n int
-		err := q.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('quarantine') WHERE name = 'rule'`).Scan(&n)
-		return n > 0, err
-	}
-	if ok, err := hasRule(db); ok || err != nil {
-		return err
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if ok, err := hasRule(tx); ok || err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`ALTER TABLE quarantine ADD COLUMN rule TEXT NOT NULL DEFAULT ''`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE quarantine SET rule = ` + ruleOf("envelope")); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // QuarantineFilter selects quarantined events. Zero values match everything.
@@ -116,7 +86,7 @@ func (s *Store) FindQuarantine(ctx context.Context, f QuarantineFilter) ([]Quara
 	if !f.HeldAfter.IsZero() {
 		add(heldSince+" >= ?", f.HeldAfter.UnixMilli())
 	}
-	q := `SELECT envelope_id, source_id, event_type, rule, reason, status, created_at, updated_at FROM quarantine`
+	q := `SELECT envelope_id, source_id, event_type, rule, reason, status, created_at, updated_at, destination FROM quarantine`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -134,7 +104,7 @@ func (s *Store) FindQuarantine(ctx context.Context, f QuarantineFilter) ([]Quara
 	for rows.Next() {
 		var r Quarantined
 		var c, u int64
-		if err := rows.Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Rule, &r.Reason, &r.Status, &c, &u); err != nil {
+		if err := rows.Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Rule, &r.Reason, &r.Status, &c, &u, &r.Destination); err != nil {
 			return nil, err
 		}
 		r.CreatedAt, r.UpdatedAt = time.UnixMilli(c).UTC(), time.UnixMilli(u).UTC()

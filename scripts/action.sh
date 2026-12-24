@@ -16,6 +16,7 @@ rule=
 reason=the gate did not reach a decision
 min-trust=unknown
 envelope-path=
+destination=
 OUT
 
 decided=false

@@ -86,6 +86,13 @@ rest and reads none of its secrets, so a server's config works as it is. All of
 it is optional, but a config with no `policy` holds everything. The gate never
 picks up a config by itself; you have to name it.
 
+If the config has `destinations`, `deliver` is `true` whichever one the policy
+chose. A run has one agent, so also check that it is the one the event is for:
+
+```yaml
+      - if: steps.gate.outputs.deliver == 'true' && steps.gate.outputs.destination == 'maintainer'
+```
+
 Detectors run on the runner. An `http` detector sends the sanitized text to the
 address you configure.
 
@@ -105,6 +112,7 @@ address you configure.
 | `action` | `deliver`, `quarantine`, `drop` or `error`. |
 | `rule`, `reason` | The policy rule that decided, and its reason. |
 | `min-trust` | Lowest trust among the authors. |
+| `destination` | The destination the policy chose for a delivered event: the rule's `to`, or `default`. Empty when not delivered. |
 | `envelope-path` | The envelope file, outside the workspace. Also set for held and dropped events, whose `policy.action` says so. Empty on an error. |
 
 Outputs, log and job summary never contain text from the event. On any error

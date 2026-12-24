@@ -392,6 +392,76 @@ func TestUIValidation(t *testing.T) {
 	}
 }
 
+func TestDestinations(t *testing.T) {
+	c, err := Parse([]byte(minimal+`
+destinations:
+  triage: {url: "https://triage.test/", secret_env: TOK, previous_secret_env: OLD, timeout: 3s}
+  helper: {url: "http://helper.test/"}
+policy:
+  rules:
+    - {name: outside, action: deliver, to: triage}
+`), baseEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, he := c.Destinations["triage"], c.Destinations["helper"]
+	if len(tr.Keys) != 2 || string(tr.Keys[0]) != "admintoken" || string(tr.Keys[1]) != "oldsecret" || tr.Timeout.D() != 3*time.Second {
+		t.Errorf("triage: %+v", tr)
+	}
+	if len(he.Keys) != 1 || string(he.Keys[0]) != "outsecret" || he.Timeout.D() != 10*time.Second {
+		t.Errorf("unset values come from deliver: %+v", he)
+	}
+	if c.Deliver.Concurrency != 1 || strings.Join(c.DestinationNames(), ",") != "helper,triage" {
+		t.Errorf("%d %v", c.Deliver.Concurrency, c.DestinationNames())
+	}
+}
+
+func TestDestinationErrors(t *testing.T) {
+	_, err := Parse([]byte(strings.Replace(minimal, "deliver:", "deliver:\n  concurrency: 65\n  timeout: -1s", 1)+`
+destinations:
+  default: {url: "http://a"}
+  Bad Name: {url: "http://a"}
+  empty:
+  scheme: {url: "ftp://a", timeout: -1s}
+  unset: {url: "http://a", secret_env: NOPE}
+  both: {url: "http://a", secret_env: OUT, secret_file: x}
+  prev: {url: "http://a", previous_secret_env: OLD}
+  prev2: {url: "http://a", secret_env: OUT, previous_secret_env: NOPE2}
+policy:
+  rules:
+    - {name: r1, action: deliver, to: nowhere}
+    - {name: r2, action: drop, to: both}
+`), baseEnv)
+	if err == nil {
+		t.Fatal("expected errors")
+	}
+	for _, want := range []string{
+		"deliver.concurrency must be 1 to 64", "deliver.timeout must be positive",
+		`destination "default": this name stands for`, `destination "Bad Name": name must be`, `destination "empty": url is required`,
+		`destination "scheme": url must start`, `destination "scheme": timeout must be`, "NOPE is empty", "not both",
+		`destination "prev": previous_secret_env needs`, "NOPE2 is empty",
+		`(r1): to: no destination "nowhere"`, "(r2): to only applies",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in\n%v", want, err)
+		}
+	}
+	_, err = Parse([]byte(minimal+"policy:\n  rules:\n    - {name: r, action: deliver, to: x}\n"), baseEnv)
+	if err == nil || !strings.Contains(err.Error(), "destinations: none") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestSafeURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:p@h/x?token=1#f": "https://h/x?%E2%80%A6", "http://h:1/x": "http://h:1/x", "http://bad host": "(unparseable URL)",
+	} {
+		if got := SafeURL(in); got != want && got != strings.ReplaceAll(want, "%E2%80%A6", "…") {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
+}
+
 func TestSlackSource(t *testing.T) {
 	parse := func(source string) (*Config, error) {
 		return Parse([]byte("deliver: {url: \"http://a\", secret_env: X}\nsources:\n  - "+source), func(string) string { return "s" })
@@ -417,6 +487,26 @@ func TestSlackSource(t *testing.T) {
 	} {
 		if _, err := parse(source); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", source, err, want)
+		}
+	}
+}
+
+func TestDefaultURL(t *testing.T) {
+	c, err := Parse([]byte(strings.Replace(minimal, "sources:", "sources:\n  - {id: own, kind: github, secret_env: GH, deliver: {url: 'http://own'}}", 1)), baseEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		source, heldFor, want string
+		ok                    bool
+	}{
+		{"own", "http://old", "http://own", true},
+		{"gone", c.Deliver.URL, c.Deliver.URL, true}, // still the deliver block
+		{"gone", "http://old", "", false},
+		{"gone", "", "", false},
+	} {
+		if got, ok := c.DefaultURL(x.source, x.heldFor); ok != x.ok || (ok && got != x.want) {
+			t.Errorf("%+v: %q %v", x, got, ok)
 		}
 	}
 }

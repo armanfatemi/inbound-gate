@@ -90,7 +90,7 @@ func TestOldDatabaseIsUpgraded(t *testing.T) {
 			t.Errorf("%s: %+v %v", id, q, err)
 		}
 	}
-	if err := s.Release(ctx, "good", []byte(`{}`), t0); err != nil {
+	if err := s.Release(ctx, "good", agentLane, []byte(`{}`), t0); err != nil {
 		t.Fatal(err)
 	}
 	// An older binary sharing the file does not know the new column.
@@ -154,7 +154,7 @@ func TestExpireQuarantine(t *testing.T) {
 	if err != nil || q.Status != StatusExpired || len(q.Envelope) != 0 || len(q.Original) != 0 || q.Reason != "policy error" || !q.UpdatedAt.Equal(now) {
 		t.Fatalf("text must be gone and the record kept: %+v %v", q, err)
 	}
-	if err := s.Release(ctx, "old", []byte("{}"), now); !errors.Is(err, ErrNotHeld) {
+	if err := s.Release(ctx, "old", agentLane, []byte("{}"), now); !errors.Is(err, ErrNotHeld) {
 		t.Fatalf("an expired event must not be releasable: %v", err)
 	}
 	if q, _ := s.GetQuarantine(ctx, "gone"); q.Status != StatusDropped {
@@ -167,7 +167,7 @@ func TestExpireQuarantine(t *testing.T) {
 func TestExpiryCountsFromTheLastHold(t *testing.T) {
 	s := open(t)
 	hold(t, s, "a", t0, nil)
-	if err := s.Release(ctx, "a", []byte(`{}`), t0.Add(9*time.Hour)); err != nil {
+	if err := s.Release(ctx, "a", agentLane, []byte(`{}`), t0.Add(9*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	failed := t0.Add(10 * time.Hour)
@@ -219,7 +219,7 @@ func TestExpiryRacesWithRelease(t *testing.T) {
 	wg.Go(func() {
 		for i := range n {
 			id := fmt.Sprintf("e%02d", i)
-			switch err := s.Release(ctx, id, []byte(`{}`), t0); {
+			switch err := s.Release(ctx, id, agentLane, []byte(`{}`), t0); {
 			case err == nil:
 				mu.Lock()
 				released[id] = true
@@ -262,7 +262,7 @@ func TestWipeFinished(t *testing.T) {
 	for _, id := range []string{"rel", "drop", "held", "recent"} {
 		hold(t, s, id, t0, nil)
 	}
-	_ = s.Release(ctx, "rel", []byte(`{"text":"x"}`), t0)
+	_ = s.Release(ctx, "rel", agentLane, []byte(`{"text":"x"}`), t0)
 	_ = s.Drop(ctx, "drop", t0)
 	_ = s.Drop(ctx, "recent", t0.Add(2*time.Hour))
 	n, err := s.WipeFinished(ctx, t0.Add(time.Hour), 10)
@@ -279,7 +279,7 @@ func TestWipeFinished(t *testing.T) {
 		}
 	}
 	// The release is still queued and its text is untouched there.
-	due, _ := s.Due(ctx, t0.Add(time.Hour), 10)
+	due, _ := s.Due(ctx, agentLane, t0.Add(time.Hour), 10)
 	if len(due) != 1 || !json.Valid(due[0].Envelope) || len(due[0].Envelope) == 0 {
 		t.Fatalf("outbox %+v", due)
 	}

@@ -165,7 +165,8 @@ async function act(kind, d, reload) {
     body: releasing
       ? "The gate will deliver the envelope to your agent, marked as released by an operator. The agent still sees every field as untrusted."
       : "The event will not be delivered. Its record stays in quarantine for the audit trail.",
-    detail: h("div", { class: "chips" }, h("span", { class: "chip" }, d.event_type), h("code", {}, d.envelope_id)),
+    detail: h("div", { class: "chips" }, h("span", { class: "chip" }, d.event_type), h("code", {}, d.envelope_id),
+      releasing ? h("span", { class: "chip" }, "to " + ((d.quarantine && d.quarantine.destination) || "default")) : null),
     confirmLabel: releasing ? "Release and deliver" : "Drop event",
     tone: releasing ? "release" : "danger",
   });

@@ -49,6 +49,12 @@ outputs:
   min-trust:
     description: Lowest trust among the authors, or unknown.
     value: ${{ steps.check.outputs.min-trust || 'unknown' }}
+  destination:
+    description: >-
+      Which destination the policy chose for a delivered event: the rule's
+      "to", or "default". Empty when not delivered. If your config has
+      destinations, run the agent only when this is the one it stands for.
+    value: ${{ steps.check.outputs.destination }}
   envelope-path:
     description: File with the envelope. Also set for held and dropped events; empty on error.
     value: ${{ steps.check.outputs.envelope-path }}

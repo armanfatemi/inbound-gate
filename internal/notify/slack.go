@@ -24,8 +24,12 @@ func slackText(b batch) string {
 	fmt.Fprintf(&s, "*Inbound Gate: %d %s put in quarantine* (%s)", b.count, noun, strings.Join(parts, ", "))
 	shown := b.events[:min(len(b.events), maxListedSlack)]
 	for _, e := range shown {
-		fmt.Fprintf(&s, "\n• %s from %s, rule %s, min trust %s, %s\n   %s\n   %s",
-			slackValue(e.EventType), slackValue(e.Source), slackValue(e.Rule), slackValue(e.MinTrust), e.Time.UTC().Format(time.RFC3339),
+		to := ""
+		if e.Destination != "" {
+			to = " to " + slackValue(e.Destination)
+		}
+		fmt.Fprintf(&s, "\n• %s from %s%s, rule %s, min trust %s, %s\n   %s\n   %s",
+			slackValue(e.EventType), slackValue(e.Source), to, slackValue(e.Rule), slackValue(e.MinTrust), e.Time.UTC().Format(time.RFC3339),
 			slackValue(e.Reason), slackValue(e.EnvelopeID))
 	}
 	if more := b.count - len(shown); more > 0 {
