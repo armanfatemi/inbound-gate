@@ -100,7 +100,9 @@ event is gone, its record stays.
 **Sources & policy.** What the gate accepts and how it decides, read from
 the running config: each source's path, signature check, rate limit,
 cleaning settings and field mapping; the rules in order with their
-expressions and destinations; delivery and detector settings. Secrets and where they are
+expressions and destinations; delivery and detector settings; when the config
+was last loaded and the start of the file's hash. After a
+[reload](config.md#reloading), open the page again to see the new one. Secrets and where they are
 kept are never shown.
 
 ![Sources and policy page: each source's signature check, rate limit, cleaning and field mapping, and the policy rules in order](images/ui-sources.png)
@@ -150,7 +152,7 @@ plus a JSON API under `/ui/api/v1/`:
 | `GET events/{ref}` | One event: summary, timeline, field summaries, envelope, quarantine state. `ref` is an envelope id or a row id |
 | `GET facets` | Event types and sources seen, for filter menus |
 | `GET stats` | Counts per outcome over a window, in buckets, plus outbox depth, quarantine counts and decision time |
-| `GET config` | Sources, policy, delivery and detectors, without secrets |
+| `GET config` | Sources, policy, delivery and detectors, without secrets, and when they were loaded |
 | `GET quarantine` | Quarantine entries by `status`, with counts |
 | `POST quarantine/{id}/release` | Release a held event (token only) |
 | `POST quarantine/{id}/drop` | Drop a held event (token only) |

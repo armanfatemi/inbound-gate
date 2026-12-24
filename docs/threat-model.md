@@ -172,9 +172,16 @@ Secrets: one webhook secret per source (two while it is being rotated), one
 delivery secret shared with each agent (destinations without their own use the
 default one), and an optional admin token. All come from environment variables or
 files, never from the config file. Rotate the delivery secret with
-`previous_secret_env`: the gate signs with both while consumers move over.
+`previous_secret_env` or `previous_secret_file`: the gate signs with both while consumers move over.
 Rotate a source's webhook secret with its own `previous_secret_env` or
 `previous_secret_file`: the gate accepts both while the sender moves over.
+
+A [reload](config.md#reloading) replaces the config and the secrets kept in
+files while the gate runs. Whoever can write the config file decides what the
+gate lets through, so protect it like the secrets. The admin token can ask for
+a reload, but only of the file already there. The token itself comes from the
+environment, so if it leaks, restart the gate with a new one; a reload keeps
+the old one.
 
 The admin listener (metrics, health, quarantine API, web UI) binds to `127.0.0.1` by
 default and the quarantine API is off unless `admin_token_env` is set. Do not

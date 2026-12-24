@@ -140,8 +140,7 @@ func TestHangingAgentDoesNotDelayOthers(t *testing.T) {
 		queue(t, s, id, healthy.URL)
 	}
 	queueTo(t, s, "n1", "triage", "")
-	d := &Deliverer{Store: s, Timeout: time.Minute, Grace: time.Millisecond, MaxAttempts: 3, Audit: audit.New(false),
-		Destinations: map[string]Destination{"triage": {URL: named.URL, Timeout: time.Second}}}
+	d := &Deliverer{Store: s, Settings: static(Settings{Timeout: time.Minute, MaxAttempts: 3, Destinations: map[string]Destination{"triage": {URL: named.URL, Timeout: time.Second}}}), Grace: time.Millisecond, Audit: audit.New(false)}
 	stop := start(t, d)
 	eventually(t, "healthy agents get everything", func() bool { return len(healthy.got()) == 20 && len(named.got()) == 1 })
 	if got := healthy.got(); !slices.Equal(got, want) {
@@ -169,7 +168,7 @@ func TestConcurrencyIsBounded(t *testing.T) {
 	for i := range 12 {
 		queue(t, s, fmt.Sprintf("e%02d", i), agent.URL)
 	}
-	start(t, &Deliverer{Store: s, Concurrency: 3, Audit: audit.New(false)})
+	start(t, &Deliverer{Store: s, Settings: static(Settings{Concurrency: 3}), Audit: audit.New(false)})
 	eventually(t, "all delivered", func() bool { n, _ := s.OutboxDepth(context.Background()); return n == 0 })
 	ids := agent.got()
 	slices.Sort(ids)
@@ -187,10 +186,10 @@ func TestEachDestinationSignsWithItsOwnKey(t *testing.T) {
 	m := audit.NewMetrics()
 	var buf bytes.Buffer
 	// Nothing about keys is in the database, so this is also a restart.
-	d := &Deliverer{Store: s, Keys: [][]byte{[]byte("default-key")}, Audit: audit.New(false, &buf), Metrics: m, Destinations: map[string]Destination{
+	d := &Deliverer{Store: s, Settings: static(Settings{Keys: [][]byte{[]byte("default-key")}, Destinations: map[string]Destination{
 		"triage": {URL: triage.URL, Keys: [][]byte{[]byte("triage-key")}, Timeout: time.Second},
 		"main":   {URL: maint.URL, Keys: [][]byte{[]byte("main-key")}, Timeout: time.Second},
-	}}
+	}}), Audit: audit.New(false, &buf), Metrics: m}
 	if n, err := d.RunOnce(context.Background()); n != 3 || err != nil {
 		t.Fatal(n, err)
 	}
@@ -220,8 +219,7 @@ func TestRemovedDestinationGoesToQuarantine(t *testing.T) {
 	ctx := context.Background()
 	queueTo(t, s, "e1", "gone", "")
 	m := audit.NewMetrics()
-	d := &Deliverer{Store: s, Keys: [][]byte{[]byte("default-key")}, MaxAttempts: 5, Audit: audit.New(false), Metrics: m,
-		Destinations: map[string]Destination{"triage": {URL: def.URL, Timeout: time.Second}}}
+	d := &Deliverer{Store: s, Settings: static(Settings{Keys: [][]byte{[]byte("default-key")}, MaxAttempts: 5, Destinations: map[string]Destination{"triage": {URL: def.URL, Timeout: time.Second}}}), Audit: audit.New(false), Metrics: m}
 	if _, err := d.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +241,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 		agent := newRecorder(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, code) })
 		s := openStore(t)
 		queue(t, s, "e1", agent.URL)
-		d := &Deliverer{Store: s, Client: &http.Client{}, MaxAttempts: 1, Audit: audit.New(false)}
+		d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 1}), Client: &http.Client{}, Audit: audit.New(false)}
 		if _, err := d.RunOnce(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +283,7 @@ func TestRetryAfterDelaysTheNextAttempt(t *testing.T) {
 		})
 		s := openStore(t)
 		queue(t, s, "e1", agent.URL)
-		d := &Deliverer{Store: s, MaxAttempts: 3, Audit: audit.New(false), Backoff: func(int) time.Duration { return 10 * time.Second },
+		d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 3}), Audit: audit.New(false), Backoff: func(int) time.Duration { return 10 * time.Second },
 			Now: func() time.Time { return now.Add(time.Minute) }}
 		if _, err := d.RunOnce(context.Background()); err != nil {
 			t.Fatal(err)
@@ -352,7 +350,7 @@ func TestShutdownCutOffIsNotAnAttempt(t *testing.T) {
 	agent := newRecorder(t, hang(t))
 	s := openStore(t)
 	queue(t, s, "e1", agent.URL)
-	stop := start(t, &Deliverer{Store: s, Audit: audit.New(false), Timeout: time.Minute, Grace: 10 * time.Millisecond})
+	stop := start(t, &Deliverer{Store: s, Settings: static(Settings{Timeout: time.Minute}), Audit: audit.New(false), Grace: 10 * time.Millisecond})
 	eventually(t, "request open", func() bool { return len(agent.got()) == 1 })
 	stop()
 	due, err := s.Due(context.Background(), store.Lane{URL: agent.URL}, time.Now(), 5)
@@ -370,7 +368,7 @@ func TestErrorsDoNotShowTheURL(t *testing.T) {
 	} {
 		s := openStore(t)
 		queue(t, s, "e1", c.url)
-		d := &Deliverer{Store: s, MaxAttempts: 1, Audit: audit.New(false), Timeout: 50 * time.Millisecond}
+		d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 1, Timeout: 50 * time.Millisecond}), Audit: audit.New(false)}
 		if _, err := d.RunOnce(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -388,7 +386,7 @@ func TestChangedDefaultAddressGoesToQuarantine(t *testing.T) {
 	ctx := context.Background()
 	queue(t, s, "e1", strings.Replace(old.URL, "http://", "http://user:hunter2@", 1))
 	queue(t, s, "e2", current.URL)
-	d := &Deliverer{Store: s, Audit: audit.New(false), DefaultURL: func(string, string) (string, bool) { return current.URL, true }}
+	d := &Deliverer{Store: s, Settings: static(Settings{DefaultURL: func(string, string) (string, bool) { return current.URL, true }}), Audit: audit.New(false)}
 	if _, err := d.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +412,7 @@ func TestNothingLostOrDoubledUnderContention(t *testing.T) {
 		named[name] = Destination{URL: seen[name].URL, Timeout: 5 * time.Second}
 	}
 	wake := make(chan struct{}, 1)
-	stop := start(t, &Deliverer{Store: s, Destinations: named, Audit: audit.New(false), Wake: wake, Poll: 20 * time.Millisecond})
+	stop := start(t, &Deliverer{Store: s, Settings: static(Settings{Destinations: named}), Audit: audit.New(false), Wake: wake, Poll: 20 * time.Millisecond})
 	var wg sync.WaitGroup
 	var expired sync.Map
 	for name := range named {
@@ -479,5 +477,75 @@ func TestNothingLostOrDoubledUnderContention(t *testing.T) {
 		if len(sent) > 0 {
 			t.Errorf("%s got others' events: %v", name, sent)
 		}
+	}
+}
+
+// Settings that change between attempts apply to the next attempt, and an
+// attempt in progress keeps the ones it started with.
+func TestSettingsChangeBetweenAttempts(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var keys []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		for _, k := range []string{"old", "new"} {
+			if envelope.Verify(b, r.Header.Get(envelope.SignatureHeader), time.Now(), time.Minute, []byte(k)) == nil {
+				keys = append(keys, k)
+			}
+		}
+		if len(keys) == 1 {
+			entered <- struct{}{}
+			<-release
+		}
+	}))
+	defer srv.Close()
+	s := openStore(t)
+	var live atomic.Pointer[Settings]
+	set := func(key string, dests ...string) {
+		c := &Settings{Keys: [][]byte{[]byte(key)}, Destinations: map[string]Destination{}}
+		for _, d := range dests {
+			c.Destinations[d] = Destination{URL: srv.URL, Keys: c.Keys, Timeout: time.Minute}
+		}
+		live.Store(c)
+	}
+	set("old", "one", "two")
+	d := &Deliverer{Store: s, Settings: func() Settings { return *live.Load() }, Audit: audit.New(false)}
+	queueTo(t, s, "e1", "one", "")
+	done := make(chan error)
+	go func() { _, err := d.RunOnce(context.Background()); done <- err }()
+	<-entered
+	set("new", "one") // while e1 is being sent
+	queueTo(t, s, "e2", "one", "")
+	queueTo(t, s, "e3", "two", "")
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(keys, ",") != "old,new" {
+		t.Fatalf("signed with %v", keys)
+	}
+	if q, err := s.GetQuarantine(context.Background(), "e3"); err != nil || !strings.Contains(q.Reason, "no longer in the config") {
+		t.Fatalf("%+v %v", q, err)
+	}
+}
+
+// The agent has it; only the bookkeeping is missing. Removing the
+// destination meanwhile must not put it in quarantine, from where a release
+// would send it a second time.
+func TestAcceptedEnvelopeOfARemovedDestination(t *testing.T) {
+	s := openStore(t)
+	queueTo(t, s, "e1", "gone", "")
+	d := &Deliverer{Store: s, Audit: audit.New(false)}
+	d.unrecorded.Store("e1", true)
+	if _, err := d.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetQuarantine(context.Background(), "e1"); err == nil {
+		t.Fatal("a delivered envelope went to quarantine")
+	}
+	if n, _ := s.OutboxDepth(context.Background()); n != 0 {
+		t.Fatal("still queued")
 	}
 }

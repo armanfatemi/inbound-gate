@@ -39,10 +39,8 @@ type Destination struct {
 	Timeout time.Duration
 }
 
-// Deliverer drains the outbox.
-type Deliverer struct {
-	Store  *store.Store
-	Client *http.Client // its redirect policy is ignored: redirects are never followed
+// Settings are what delivery takes from the config.
+type Settings struct {
 	// Keys and Timeout are for envelopes with no named destination.
 	Keys    [][]byte
 	Timeout time.Duration
@@ -57,11 +55,20 @@ type Deliverer struct {
 	// With 1, the default, they arrive in order.
 	Concurrency int
 	MaxAttempts int
-	Audit       *audit.Logger
-	Metrics     *audit.Metrics
-	Log         *slog.Logger
-	Wake        <-chan struct{}
-	Now         func() time.Time
+}
+
+// Deliverer drains the outbox.
+type Deliverer struct {
+	Store  *store.Store
+	Client *http.Client // its redirect policy is ignored: redirects are never followed
+	// Settings returns the ones in use now. Each attempt asks once and keeps
+	// to the answer, so a config reload applies from the next attempt on.
+	Settings func() Settings
+	Audit    *audit.Logger
+	Metrics  *audit.Metrics
+	Log      *slog.Logger
+	Wake     <-chan struct{}
+	Now      func() time.Time
 	// Backoff returns the wait before attempt n+1 after n failures.
 	Backoff func(n int) time.Duration
 	// Poll is the longest the loop sleeps without checking the outbox.
@@ -102,12 +109,6 @@ func (d *Deliverer) defaults() {
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	d.Client = &client
-	if d.Timeout == 0 {
-		d.Timeout = 10 * time.Second
-	}
-	if d.Concurrency < 1 {
-		d.Concurrency = 1
-	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -123,9 +124,19 @@ func (d *Deliverer) defaults() {
 	if d.Log == nil {
 		d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	if d.MaxAttempts < 1 {
-		d.MaxAttempts = 1
+}
+
+func (d *Deliverer) settings() Settings {
+	var s Settings
+	if d.Settings != nil {
+		s = d.Settings()
 	}
+	if s.Timeout == 0 {
+		s.Timeout = 10 * time.Second
+	}
+	s.Concurrency = max(s.Concurrency, 1)
+	s.MaxAttempts = max(s.MaxAttempts, 1)
+	return s
 }
 
 // Run delivers until ctx is cancelled, then gives requests in progress
@@ -205,7 +216,8 @@ func (d *Deliverer) Run(ctx context.Context) {
 // or the database fails.
 func (d *Deliverer) drain(ctx, sendCtx context.Context, lane store.Lane) error {
 	for ctx.Err() == nil {
-		n, err := d.sendDue(ctx, sendCtx, lane, d.Concurrency)
+		c := d.settings().Concurrency
+		n, err := d.sendDue(ctx, sendCtx, lane, c, c)
 		if errors.Is(err, context.Canceled) {
 			return nil // stopping
 		}
@@ -217,14 +229,14 @@ func (d *Deliverer) drain(ctx, sendCtx context.Context, lane store.Lane) error {
 }
 
 // sendDue attempts up to limit of a lane's due envelopes, at most
-// Concurrency at a time, and returns how many it tried.
-func (d *Deliverer) sendDue(ctx, sendCtx context.Context, lane store.Lane, limit int) (int, error) {
+// concurrency at a time, and returns how many it tried.
+func (d *Deliverer) sendDue(ctx, sendCtx context.Context, lane store.Lane, limit, concurrency int) (int, error) {
 	due, err := d.Store.Due(ctx, lane, d.Now(), limit)
 	if err != nil {
 		return 0, err
 	}
 	errs := make([]error, len(due))
-	slots := make(chan struct{}, d.Concurrency)
+	slots := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	for i, it := range due {
 		slots <- struct{}{}
@@ -254,7 +266,7 @@ func (d *Deliverer) RunOnce(ctx context.Context) (int, error) {
 	d.measure(ctx)
 	total := 0
 	for _, l := range lanes {
-		n, err := d.sendDue(ctx, ctx, l.Lane, 50)
+		n, err := d.sendDue(ctx, ctx, l.Lane, 50, d.settings().Concurrency)
 		if err != nil {
 			return 0, err
 		}
@@ -283,11 +295,11 @@ func laneName(l store.Lane) string {
 // target is where a lane's envelopes go and how they are signed, according
 // to the current config. A name the config no longer has gives false: there
 // is no safe guess about where to send it or which secret to use.
-func (d *Deliverer) target(l store.Lane) (Destination, bool) {
+func (s Settings) target(l store.Lane) (Destination, bool) {
 	if l.Destination == "" {
-		return Destination{URL: l.URL, Keys: d.Keys, Timeout: d.Timeout}, true
+		return Destination{URL: l.URL, Keys: s.Keys, Timeout: s.Timeout}, true
 	}
-	t, ok := d.Destinations[l.Destination]
+	t, ok := s.Destinations[l.Destination]
 	return t, ok
 }
 
@@ -297,22 +309,24 @@ func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) error {
 	attempt := it.Attempts + 1
 	rec := audit.Record{Source: it.SourceID, EnvelopeID: it.EnvelopeID, Destination: laneName(it.Lane)}
 
-	to, ok := d.target(it.Lane)
+	// Before looking at the config, which may have changed since the agent
+	// accepted it.
+	if _, sent := d.unrecorded.Load(it.EnvelopeID); sent {
+		return d.markDelivered(context.WithoutCancel(ctx), it)
+	}
+	cfg := d.settings()
+	to, ok := cfg.target(it.Lane)
 	why := fmt.Sprintf("destination %q is no longer in the config", it.Destination)
-	if ok && it.Destination == "" && d.DefaultURL != nil {
+	if ok && it.Destination == "" && cfg.DefaultURL != nil {
 		var url string
-		url, ok = d.DefaultURL(it.SourceID, it.URL)
+		url, ok = cfg.DefaultURL(it.SourceID, it.URL)
 		ok = ok && url == it.URL
 		why = "its source's delivery address was changed or removed in the config while it was queued"
 	}
 	if !ok {
-		return d.quarantine(context.WithoutCancel(ctx), it, rec, it.Attempts, why)
+		return d.quarantine(context.WithoutCancel(ctx), cfg, it, rec, it.Attempts, why)
 	}
 	rec.Attempt = attempt
-
-	if _, sent := d.unrecorded.Load(it.EnvelopeID); sent {
-		return d.markDelivered(context.WithoutCancel(ctx), it)
-	}
 	status, retryAfter, err := d.post(ctx, it, to)
 	rec.HTTPStatus = status
 	// Once the agent has answered, write that down even if the gate is
@@ -323,7 +337,7 @@ func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) error {
 		rec.Stage = audit.StageDelivered
 		merr := d.markDelivered(recCtx, it)
 		d.Audit.Log(rec)
-		d.count(it.Lane, "delivered")
+		d.count(cfg, it.Lane, "delivered")
 		return merr
 	}
 	if ctx.Err() != nil {
@@ -332,16 +346,16 @@ func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) error {
 
 	reason := err.Error()
 	if permanent(status) {
-		return d.quarantine(recCtx, it, rec, attempt, "agent rejected envelope: "+reason)
+		return d.quarantine(recCtx, cfg, it, rec, attempt, "agent rejected envelope: "+reason)
 	}
-	if attempt >= d.MaxAttempts {
-		return d.quarantine(recCtx, it, rec, attempt, "delivery_failed: "+reason)
+	if attempt >= cfg.MaxAttempts {
+		return d.quarantine(recCtx, cfg, it, rec, attempt, "delivery_failed: "+reason)
 	}
 	wait := max(d.Backoff(attempt), retryAfter)
 	rerr := d.Store.Retry(recCtx, it.EnvelopeID, attempt, d.Now().Add(wait), reason)
 	rec.Stage, rec.Reason = audit.StageDeliveryRetry, reason
 	d.Audit.Log(rec)
-	d.count(it.Lane, "retry")
+	d.count(cfg, it.Lane, "retry")
 	if rerr != nil {
 		return fmt.Errorf("schedule retry of %s: %w", it.EnvelopeID, rerr)
 	}
@@ -358,7 +372,7 @@ func (d *Deliverer) markDelivered(ctx context.Context, it store.OutboxItem) erro
 }
 
 // quarantine gives up on an envelope and holds it for an operator.
-func (d *Deliverer) quarantine(ctx context.Context, it store.OutboxItem, rec audit.Record, attempts int, why string) error {
+func (d *Deliverer) quarantine(ctx context.Context, cfg Settings, it store.OutboxItem, rec audit.Record, attempts int, why string) error {
 	env, info := quarantinedEnvelope(it.Envelope, why)
 	if err := d.Store.FailToQuarantine(ctx, it.EnvelopeID, info.eventType, why, env, d.Now()); err != nil {
 		// Never leave it due now: that would spin. Try again later.
@@ -368,17 +382,17 @@ func (d *Deliverer) quarantine(ctx context.Context, it store.OutboxItem, rec aud
 	rec.Stage, rec.Reason, rec.Action, rec.Envelope = audit.StageDeliveryFailed, why, string(envelope.ActionQuarantine), env
 	rec.EventType, rec.Rule, rec.MinTrust = info.eventType, info.rule, info.minTrust
 	d.Audit.Log(rec)
-	d.count(it.Lane, "failed")
+	d.count(cfg, it.Lane, "failed")
 	return nil
 }
 
-func (d *Deliverer) count(l store.Lane, result string) {
+func (d *Deliverer) count(cfg Settings, l store.Lane, result string) {
 	if d.Metrics == nil {
 		return
 	}
 	d.Metrics.Delivery.WithLabelValues(result).Inc()
 	name := laneName(l)
-	if _, ok := d.target(l); !ok {
+	if _, ok := cfg.target(l); !ok {
 		name = "unknown" // only configured names become label values
 	}
 	d.Metrics.ByDest.WithLabelValues(name, result).Inc()

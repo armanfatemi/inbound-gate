@@ -132,6 +132,9 @@ source.
 - **Linear adapter** for agent sessions, issues, comments and projects, with
   trust you assign to user and workspace ids. See [linear.md](docs/linear.md).
 - **Secret rotation** without downtime for every source.
+- **Config reload** without a restart, on `SIGHUP` or through the admin API. A
+  config with a mistake is refused whole and the running one stays in use. See
+  [config.md](docs/config.md#reloading).
 - **Sanitizer** for HTML comments and hidden elements, invisible,
   bidirectional and tag characters, chat-template tokens, hidden Markdown, and
   optional link defanging. Every change is reported per field.

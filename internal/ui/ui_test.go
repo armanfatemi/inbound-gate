@@ -139,7 +139,7 @@ func newHarness(t *testing.T, withToken, storeContent bool) *harness {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	hist, err := history.Open(context.Background(), st.DB(), history.Options{
-		Retention: time.Hour, MaxEvents: 100, StoreContent: storeContent, Sources: []string{"github", "helpdesk"},
+		Retention: time.Hour, MaxEvents: 100, StoreContent: storeContent, Known: func(id string) bool { return id == "github" || id == "helpdesk" },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func newHarness(t *testing.T, withToken, storeContent bool) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(Options{Config: cfg, Store: st, History: hist, Actions: g, Version: "test"})
+	srv := New(Options{Config: g.Config, Store: st, History: hist, Actions: g, Version: "test"})
 	return &harness{t: t, cfg: cfg, g: g, st: st, hist: hist, handler: Mount(g.AdminHandler(), srv)}
 }
 
@@ -260,7 +260,7 @@ func TestSecurityHeadersOnEveryUIResponse(t *testing.T) {
 
 func TestTokenRequiredForEveryAPICall(t *testing.T) {
 	h := newHarness(t, true, true)
-	srv := New(Options{Config: h.cfg, Store: h.st, History: h.hist, Actions: h.g})
+	srv := New(Options{Config: h.g.Config, Store: h.st, History: h.hist, Actions: h.g})
 	for _, rt := range srv.routes() {
 		path := "/ui/api/v1" + strings.NewReplacer("{ref}", "env_x", "{id}", "env_x").Replace(rt.path)
 		for _, opts := range [][]reqOpt{nil, {withToken("wrong")}, {func(r *http.Request) { r.Header.Set("Authorization", adminToken) }}} {
@@ -324,7 +324,7 @@ func TestReadOnlyWithoutToken(t *testing.T) {
 	if err != nil || q.Status != store.StatusHeld {
 		t.Fatalf("event changed: %+v %v", q, err)
 	}
-	srv := New(Options{Config: h.cfg, Store: h.st, History: h.hist, Actions: h.g})
+	srv := New(Options{Config: h.g.Config, Store: h.st, History: h.hist, Actions: h.g})
 	for _, rt := range srv.routes() {
 		if rt.write && srv.registered(rt) {
 			t.Fatalf("write route %s registered without a token", rt.path)
@@ -597,7 +597,7 @@ func TestStreamDeliversNewRecords(t *testing.T) {
 
 func TestStreamLimit(t *testing.T) {
 	h := newHarness(t, false, true)
-	srv := New(Options{Config: h.cfg, Store: h.st, History: h.hist, Actions: h.g})
+	srv := New(Options{Config: h.g.Config, Store: h.st, History: h.hist, Actions: h.g})
 	srv.streams.Store(maxStreams)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/ui/api/v1/stream", nil)

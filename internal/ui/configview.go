@@ -105,7 +105,7 @@ type alertView struct {
 }
 
 func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
-	cfg := s.opts.Config
+	cfg := s.opts.Config()
 	sources := make([]sourceView, 0, len(cfg.Sources))
 	for i := range cfg.Sources {
 		sources = append(sources, viewSource(&cfg.Sources[i]))
@@ -143,6 +143,8 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 		retention = shortDuration(cfg.Quarantine.Retention.D())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"loaded_at": cfg.LoadedAt.UTC(),
+		"sha256":    cfg.Hash,
 		"sources":   sources,
 		"policy":    map[string]any{"default": cfg.Policy.Default, "rules": rules},
 		"detectors": detectors,

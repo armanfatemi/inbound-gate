@@ -36,6 +36,10 @@ func (l *ipLimits) allow(source, ip string, perSecond float64, burst int, now ti
 		}
 		e = &ipEntry{lim: rate.NewLimiter(rate.Limit(perSecond), burst)}
 		l.m[key] = e
+	} else if e.lim.Limit() != rate.Limit(perSecond) || e.lim.Burst() != burst {
+		// The config was reloaded. Tokens already spent stay spent.
+		e.lim.SetLimitAt(now, rate.Limit(perSecond))
+		e.lim.SetBurstAt(now, burst)
 	}
 	e.seen = now
 	return e.lim.AllowN(now, 1)

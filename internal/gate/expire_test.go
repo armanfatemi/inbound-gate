@@ -111,7 +111,6 @@ func TestNoRetentionExpiresNothing(t *testing.T) {
 	if n, err := h.g.ExpireQuarantine(context.Background()); n != 0 || err != nil {
 		t.Fatal(n, err)
 	}
-	h.g.RunExpiry(context.Background(), nil) // returns at once
 	if q, _ := h.st.GetQuarantine(context.Background(), out["id"]); q.Status != store.StatusHeld || len(q.Envelope) == 0 {
 		t.Fatalf("%+v", q)
 	}

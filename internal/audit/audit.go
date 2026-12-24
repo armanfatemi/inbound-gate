@@ -27,6 +27,10 @@ const (
 	StageDropped        = "dropped"         // operator dropped from quarantine
 	StageExpired        = "expired"         // held longer than quarantine.retention; text deleted
 	StageError          = "error"           // internal failure
+
+	// These two are about the gate itself, not about an event.
+	StageConfigReloaded     = "config_reloaded"
+	StageConfigReloadFailed = "config_reload_failed" // the running config stays in use
 )
 
 // Record is one audit line.
@@ -54,6 +58,7 @@ type Record struct {
 	Attempt       int                       `json:"attempt,omitempty"`
 	LatencyMS     float64                   `json:"latency_ms,omitempty"`
 	DryRun        bool                      `json:"dry_run,omitempty"`
+	ConfigSHA256  string                    `json:"config_sha256,omitempty"` // for a config reload: the start of the file's hash
 
 	// Envelope is the stored envelope, when the stage changed it. It is
 	// never written to the log; sinks such as the UI's event history use it.

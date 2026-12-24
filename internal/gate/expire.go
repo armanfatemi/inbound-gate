@@ -16,7 +16,7 @@ const expireBatch = 100
 // for longer, with an audit record each, and deletes the stored text of
 // events released or dropped that long ago. It returns how many expired.
 func (g *Gate) ExpireQuarantine(ctx context.Context) (int, error) {
-	keep := g.cfg.Quarantine.Retention.D()
+	keep := g.Config().Quarantine.Retention.D()
 	if keep <= 0 {
 		return 0, nil
 	}
@@ -63,17 +63,14 @@ func pause(ctx context.Context) error {
 }
 
 // RunExpiry applies quarantine.retention every minute until ctx is
-// cancelled. It returns at once when no retention is set.
+// cancelled. It runs even when none is set, because a reload can set one.
 func (g *Gate) RunExpiry(ctx context.Context, log *slog.Logger) {
-	if g.cfg.Quarantine.Retention <= 0 {
-		return
-	}
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
 		n, err := g.ExpireQuarantine(ctx)
 		if n > 0 {
-			log.Info("expired held events", "count", n, "retention", g.cfg.Quarantine.Retention.D().String())
+			log.Info("expired held events", "count", n, "retention", g.Config().Quarantine.Retention.D().String())
 		}
 		if err != nil && ctx.Err() == nil {
 			log.Error("expire quarantine", "error", err)

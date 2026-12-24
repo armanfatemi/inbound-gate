@@ -144,7 +144,7 @@ func TestAttackCorpus(t *testing.T) {
 	}
 	srv := httptest.NewServer(g.Handler())
 	defer srv.Close()
-	d := &deliver.Deliverer{Store: st, Keys: cfg.Deliver.Keys, MaxAttempts: 1, Audit: audit.New(false)}
+	d := &deliver.Deliverer{Store: st, Settings: func() deliver.Settings { return deliver.Settings{Keys: cfg.Deliver.Keys, MaxAttempts: 1} }, Audit: audit.New(false)}
 
 	for _, c := range loadCorpus(t) {
 		t.Run(c.Name, func(t *testing.T) {

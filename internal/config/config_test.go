@@ -439,7 +439,7 @@ policy:
 		"deliver.concurrency must be 1 to 64", "deliver.timeout must be positive",
 		`destination "default": this name stands for`, `destination "Bad Name": name must be`, `destination "empty": url is required`,
 		`destination "scheme": url must start`, `destination "scheme": timeout must be`, "NOPE is empty", "not both",
-		`destination "prev": previous_secret_env needs`, "NOPE2 is empty",
+		`destination "prev": a previous secret needs`, "NOPE2 is empty",
 		`(r1): to: no destination "nowhere"`, "(r2): to only applies",
 	} {
 		if !strings.Contains(err.Error(), want) {

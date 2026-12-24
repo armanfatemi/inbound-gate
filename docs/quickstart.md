@@ -133,7 +133,8 @@ bin/gate test --config examples/github-issue-agent/gate.yaml \
 ```
 
 Edit the `policy` section of the config, run `gate validate`, and try your
-payloads again. See the [configuration reference](config.md).
+payloads again. Then restart the gate, or [reload it](config.md#reloading) with
+`kill -HUP`. See the [configuration reference](config.md).
 
 ## 7. Connect GitHub
 
@@ -181,9 +182,10 @@ docker run -p 8080:8080 -v $PWD/gate.yaml:/etc/gate/gate.yaml:ro -v gate-data:/v
 
 In `gate.yaml`, set `deliver.url` to an address your agent is reachable at
 from inside the container (`localhost` is the container itself). The starter's
-`storage.path: gate.db` lands in the `/var/lib/gate` volume. The compose example
-builds the image from your clone, so it also runs changes you make to the
-source.
+`storage.path: gate.db` lands in the `/var/lib/gate` volume. To reload the
+config later, [mount its directory](config.md#systemd-and-docker), not the
+file. The compose example builds the image from your clone, so it also runs
+changes you make to the source.
 
 ## Before production
 
