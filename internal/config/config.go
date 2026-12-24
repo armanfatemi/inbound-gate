@@ -576,6 +576,11 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 				errs.add("%s: class must be structural or authored", fw)
 			}
 		}
+		// A timestamp may lie the tolerance ahead as well as behind, so a
+		// request stays valid for twice the tolerance.
+		if window := c.Storage.DedupeWindow; src.Secrets != nil && sig.TimestampHeader != "" && window < 2*sig.Tolerance {
+			errs.add("%s: storage.dedupe_window (%s) must be at least twice the signature tolerance (%s), or a request could be replayed after the gate forgot it; the default window is 72h", where, window.D(), sig.Tolerance.D())
+		}
 	}
 }
 

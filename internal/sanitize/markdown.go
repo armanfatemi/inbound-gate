@@ -9,7 +9,7 @@ var (
 	// A link reference definition: [label]: destination "optional title"
 	reRefDef = regexp.MustCompile(`(?m)^ {0,3}\[((?:[^\]\\\n]|\\.)+)\]:[ \t]*(<[^>\n]*>|\S+)(?:[ \t]+("[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*(?:\n|$)`)
 	// An inline link or image: [text](dest "title") or ![alt](src "title")
-	reInline = anchored(`(!?)\[([^\[\]\n]*)\]\([ \t]*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+("[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)`)
+	reInline = anchored(`(!?)\[([^\[\]\n]*)\]\([ \t]*(<[^<>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+("[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)`)
 	// A reference-style use: [text][label], [label][] or [label]
 	reRefUse  = regexp.MustCompile(`\[([^\[\]\n]*)\]\[([^\[\]\n]*)\]|\[([^\[\]\n]+)\]`)
 	reBareURL = regexp.MustCompile(`(?i)\b(?:https?|ftp)://[^\s<>()\[\]"'` + "`" + `]+`)

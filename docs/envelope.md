@@ -63,11 +63,11 @@ the gate's contract with you. The JSON Schema is
 | `event.type` | Event type, for example `issues.opened` or `pull_request.synchronize`. |
 | `event.structural` | Provider-generated values, keyed by their path in the payload. Hidden characters are removed from them too. |
 | `event.modifications` | Present only when hidden characters were removed from a structural value: `{name, kind, count}` per value and kind. These count as hidden content in policy. |
-| `untrusted[].name` | Path of the field in the payload, for example `comment.body`. |
-| `untrusted[].author` | Who wrote it, and their trust level. |
+| `untrusted[].name` | Path of the field in the payload, for example `comment.body`. JSON keys in it can be written by the sender, so it is cleaned like text. A name that something was removed from ends in `~`, so that it cannot pass for another field. |
+| `untrusted[].author` | Who wrote it, and their trust level. An id is cleaned, and marked with `~`, in the same way. |
 | `untrusted[].text` | The text after sanitizing. Empty when `redacted` is true. |
 | `untrusted[].original_sha256` | SHA-256 of the text before sanitizing. |
-| `untrusted[].modifications` | What the sanitizer removed or changed, by kind and count. |
+| `untrusted[].modifications` | What the sanitizer removed or changed, by kind and count, in the text, the name and the author id together. |
 | `untrusted[].truncated` | `true` when the text was cut to the configured length. |
 | `untrusted[].redacted` | `true` when a policy rule removed the text. |
 | `detectors` | Signals from optional detector plug-ins. Informational. |
@@ -87,7 +87,7 @@ them for named accounts. Anything the gate cannot place is `unknown`.
 | Kind | What was removed or changed |
 |---|---|
 | `invalid_utf8_replaced` | Invalid UTF-8 bytes were replaced with U+FFFD. |
-| `unicode_normalized` | Text was rewritten to Unicode NFC. |
+| `unicode_normalized` | Text was rewritten to Unicode NFC, or a carriage return on its own became a line break. |
 | `invisible_chars_removed` | Zero-width and other invisible format characters. |
 | `bidi_controls_removed` | Bidirectional override and isolate characters. |
 | `tag_chars_removed` | Unicode tag characters (U+E0000 block), used to smuggle hidden ASCII. |

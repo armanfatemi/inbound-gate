@@ -34,7 +34,7 @@ Durations use Go syntax: `500ms`, `10s`, `5m`, `72h`.
 | Key | Default | |
 |---|---|---|
 | `path` | `gate.db` | SQLite database. Back it up like any state; losing it loses queued deliveries and quarantine. |
-| `dedupe_window` | `72h` | How long delivery ids and body hashes are remembered for replay detection. |
+| `dedupe_window` | `72h` | How long delivery ids and body hashes are remembered for replay detection. At least twice the longest signature tolerance of your sources; anything shorter is an error. |
 
 ## deliver
 

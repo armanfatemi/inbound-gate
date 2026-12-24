@@ -135,6 +135,23 @@ func TestRuntimeErrorQuarantines(t *testing.T) {
 	}
 }
 
+// The reason reaches the audit log and the agent, so it must not repeat what
+// a stranger wrote.
+func TestErrorReasonQuotesNothing(t *testing.T) {
+	in := issue("external")
+	in.Fields[0].Text = "STRANGER WORDS"
+	for _, when := range []string{
+		`int(fields[0].text) > 0`, `timestamp(fields[0].text) > timestamp("2020-01-01T00:00:00Z")`,
+		`event.structural[fields[0].text] == "x"`, `dyn(fields[0].text)`, `fields[0].text.matches(fields[0].text + "(")`,
+	} {
+		d := compile(t, "deliver", config.Rule{Name: "r", When: when, Action: "deliver"}).Decide(in)
+		if d.Action != "quarantine" || !strings.HasPrefix(d.Reason, "policy error: ") || strings.Contains(d.Reason, "STRANGER") {
+			t.Errorf("%s: %+v", when, d)
+		}
+		t.Log(d.Reason)
+	}
+}
+
 func TestCompileErrors(t *testing.T) {
 	_, err := Compile(config.Policy{Default: "drop", Rules: []config.Rule{
 		{Name: "syntax", When: `event.type ==`, Action: "drop"},

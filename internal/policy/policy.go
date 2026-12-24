@@ -174,11 +174,11 @@ func (e *Engine) Decide(in Input) Decision {
 		if r.prg != nil {
 			out, _, err := r.prg.Eval(act)
 			if err != nil {
-				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: "policy error: " + err.Error()}
+				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: "policy error: " + evalProblem(err)}
 			}
 			b, ok := out.Value().(bool)
 			if !ok {
-				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: fmt.Sprintf("policy error: when gave %v, not true or false", out.Value())}
+				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: "policy error: when gave a value that is not true or false"}
 			}
 			if !b {
 				continue
@@ -187,6 +187,22 @@ func (e *Engine) Decide(in Input) Decision {
 		return Decision{Rule: r.name, Action: r.action, Reason: r.reason, Redact: r.redact}
 	}
 	return Decision{Rule: DefaultRule, Action: e.def, Reason: "no rule matched"}
+}
+
+// evalProblem describes a failed evaluation in fixed words. CEL's own message
+// can quote the value it failed on, which may be text a stranger wrote, and
+// a decision's reason reaches the audit log and the agent.
+func evalProblem(err error) string {
+	msg := err.Error()
+	for _, known := range []string{
+		"no such key", "no such overload", "no such attribute", "divide by zero", "modulus by zero",
+		"index out of bounds", "type conversion error", "cost limit exceeded", "integer overflow",
+	} {
+		if strings.HasPrefix(msg, known) || strings.HasSuffix(msg, known) {
+			return known
+		}
+	}
+	return "when could not be evaluated"
 }
 
 func (e *Engine) activation(in Input) map[string]any {

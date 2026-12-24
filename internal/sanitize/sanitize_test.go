@@ -291,6 +291,8 @@ func TestLargeAdversarialInputIsFast(t *testing.T) {
 		"nested hidden":   `<div hidden><div>`,
 		"role tokens":     `<|a|`,
 		"links":           `[a](b "c") `,
+		"open titles":     `[a](b (`,
+		"open dests":      `[a](<`,
 		"ref defs":        "[x]: y\n",
 		"invisible chars": "a\u200B",
 	}
@@ -364,5 +366,15 @@ func TestHugeInputIsCutBeforeCleaning(t *testing.T) {
 	}
 	if total != 1000-10 {
 		t.Fatalf("truncated count %d, want %d (every rune not kept and not otherwise removed)", total, 990)
+	}
+}
+
+func TestCarriageReturnIsALineBreak(t *testing.T) {
+	r := Clean("a\r\r[//]: # (SECRET)\rb", Defaults())
+	if r.Text != "a\n\nb" {
+		t.Fatalf("%q", r.Text)
+	}
+	if r := Clean("a\r\nb\r\n", Defaults()); r.Text != "a\r\nb\r\n" || len(r.Modifications) != 0 {
+		t.Fatalf("%+v", r)
 	}
 }

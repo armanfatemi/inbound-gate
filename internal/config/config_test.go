@@ -332,3 +332,18 @@ func TestUnsignedTimestampIsRejected(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A request must be remembered for as long as its timestamp is accepted.
+func TestReplayWindow(t *testing.T) {
+	for window, ok := range map[string]bool{"10m": false, "19m": false, "20m": true} {
+		_, err := Parse([]byte(`
+deliver: {url: "http://x.test/", secret_env: OUT}
+storage: {dedupe_window: `+window+`}
+sources:
+  - {id: a, kind: generic, secret_env: S, event_type: {header: X-E}, signature: {header: X-S, timestamp_header: X-T, tolerance: 10m}}
+`), func(string) string { return "secret" })
+		if ok && err != nil || !ok && (err == nil || !strings.Contains(err.Error(), "at least twice the signature tolerance")) {
+			t.Errorf("%s: %v", window, err)
+		}
+	}
+}
