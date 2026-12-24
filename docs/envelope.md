@@ -58,7 +58,8 @@ the gate's contract with you. The JSON Schema is
 | `received_at` | When the gate received the webhook (RFC 3339, UTC). |
 | `source.id` | The source id from the gate's config. |
 | `source.kind` | Adapter used: `github` or `generic`. |
-| `source.verified` | `true` when the sender's signature was checked and matched. |
+| `source.verified` | `true` when the sender's signature over the body was checked and matched. |
+| `source.auth` | Present only as `"token"`: the sender presented a shared token instead of a signature. `verified` is then `false`, because nothing shows that the body arrived unchanged. |
 | `source.delivery_id` | The provider's delivery id, when it sends one. |
 | `event.type` | Event type, for example `issues.opened` or `pull_request.synchronize`. |
 | `event.structural` | Provider-generated values, keyed by their path in the payload. Hidden characters are removed from them too. |

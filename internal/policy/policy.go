@@ -259,7 +259,7 @@ func (e *Engine) activation(in Input) map[string]any {
 
 	return map[string]any{
 		"source": map[string]any{
-			"id": in.Source.ID, "kind": in.Source.Kind, "verified": in.Source.Verified, "delivery_id": in.Source.DeliveryID,
+			"id": in.Source.ID, "kind": in.Source.Kind, "verified": in.Source.Verified, "auth": in.Source.Auth, "delivery_id": in.Source.DeliveryID,
 		},
 		"event":          map[string]any{"type": in.EventType, "structural": structural},
 		"sender":         sender,

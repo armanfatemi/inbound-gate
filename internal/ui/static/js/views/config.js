@@ -17,14 +17,19 @@ function sourcePanel(src, count) {
     h("div", { class: "panel-head" },
       h("div", { class: "source-head" },
         h("h2", {}, src.id),
-        h("span", { class: "chip" }, src.kind === "github" ? "GitHub" : "Generic HMAC"),
+        h("span", { class: "chip" }, src.kind === "github" ? "GitHub" : "Generic"),
         h("span", { class: "endpoint" }, "POST " + src.path),
-        src.signed ? h("span", { class: "chip good" }, icon("lock", 12), "Signed") : h("span", { class: "chip bad" }, icon("alert", 12), "Unsigned: anyone who can reach the gate can send events")),
+        src.signed ? h("span", { class: "chip good" }, icon("lock", 12), "Signed")
+          : src.token_only ? h("span", { class: "chip warn" }, icon("alert", 12), "Token only: the body is not signed")
+            : h("span", { class: "chip bad" }, icon("alert", 12), "Unsigned: anyone who can reach the gate can send events"),
+        src.rotating ? h("span", { class: "chip" }, "Secret rotation active") : null),
       h("a", { class: "hint", href: `#/events?source=${encodeURIComponent(src.id)}&window=24h` }, `${num(count || 0)} events in 24 hours`)),
     h("div", { class: "panel-body" }, h("div", { class: "cols" },
       kv([
-        sig ? ["Signature", h("span", {}, h("code", {}, sig.header), ` ${sig.algorithm.toUpperCase()}`, sig.encoding ? `, ${sig.encoding}` : "")] : ["Signature", "Not checked"],
-        sig && sig.timestamp_header ? ["Timestamp", h("span", {}, h("code", {}, sig.timestamp_header), `, within ${sig.tolerance}`)] : null,
+        sig ? ["Signature", h("span", {}, h("code", {}, sig.header), sig.algorithm ? ` ${sig.algorithm.toUpperCase()}` : "", sig.encoding ? `, ${sig.encoding}` : "",
+          sig.scheme && sig.scheme !== "hmac" ? ` (${sig.scheme})` : "")] : ["Signature", "Not checked"],
+        sig && sig.timestamp_header ? ["Timestamp", h("span", {}, h("code", {}, sig.timestamp_header), `, within ${sig.tolerance}`)]
+          : sig && sig.tolerance ? ["Timestamp", `In the signature header, within ${sig.tolerance}`] : null,
         ["Rate limit", `${num(src.rate_limit.per_second)} per second per address, bursts of ${num(src.rate_limit.burst)}`],
         ["Allowed IPs", src.allow_ips.length ? src.allow_ips.map((ip) => h("code", {}, ip)) : "Any"],
         ["Delivers to", h("code", {}, src.deliver_url)],

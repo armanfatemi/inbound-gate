@@ -21,6 +21,8 @@ type sourceView struct {
 	Kind            string            `json:"kind"`
 	Path            string            `json:"path"`
 	Signed          bool              `json:"signed"`
+	TokenOnly       bool              `json:"token_only,omitempty"`
+	Rotating        bool              `json:"rotating,omitempty"` // a previous secret is accepted too
 	Signature       *signatureView    `json:"signature,omitempty"`
 	AllowIPs        []string          `json:"allow_ips"`
 	RateLimit       rateLimitView     `json:"rate_limit"`
@@ -35,8 +37,9 @@ type sourceView struct {
 }
 
 type signatureView struct {
+	Scheme          string `json:"scheme,omitempty"`
 	Header          string `json:"header"`
-	Algorithm       string `json:"algorithm"`
+	Algorithm       string `json:"algorithm,omitempty"`
 	Encoding        string `json:"encoding,omitempty"`
 	TimestampHeader string `json:"timestamp_header,omitempty"`
 	Tolerance       string `json:"tolerance,omitempty"`
@@ -133,7 +136,8 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 
 func viewSource(src *config.Source) sourceView {
 	v := sourceView{
-		ID: src.ID, Kind: src.Kind, Path: "/in/" + src.ID, Signed: len(src.Secrets) > 0,
+		ID: src.ID, Kind: src.Kind, Path: "/in/" + src.ID, Signed: src.Signed(),
+		TokenOnly: src.TokenOnly(), Rotating: src.Rotating(),
 		AllowIPs:   nonNil(src.AllowIPs),
 		RateLimit:  rateLimitView{PerSecond: src.RateLimit.PerSecond, Burst: src.RateLimit.Burst},
 		Unmapped:   src.Unmapped,
@@ -153,8 +157,8 @@ func viewSource(src *config.Source) sourceView {
 		}
 	case config.KindGeneric:
 		sig := src.Signature
-		if v.Signed {
-			v.Signature = &signatureView{Header: sig.Header, Algorithm: sig.Algorithm, Encoding: sig.Encoding, TimestampHeader: sig.TimestampHeader}
+		if len(src.Secrets) > 0 {
+			v.Signature = &signatureView{Scheme: sig.Scheme, Header: sig.Header, Algorithm: sig.Algorithm, Encoding: sig.Encoding, TimestampHeader: sig.TimestampHeader}
 			if sig.Tolerance > 0 {
 				v.Signature.Tolerance = shortDuration(sig.Tolerance.D())
 			}
