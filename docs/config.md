@@ -40,7 +40,7 @@ The gate reads the file when it starts. To apply a change to a running gate,
 | Key | Default | |
 |---|---|---|
 | `path` | `gate.db` | SQLite database. Back it up like any state; losing it loses queued deliveries and quarantine. |
-| `dedupe_window` | `72h` | How long delivery ids and body hashes are remembered for replay detection. |
+| `dedupe_window` | `72h` | How long delivery ids and body hashes are remembered for replay detection. At least twice the longest signature tolerance of your sources; anything shorter is an error. |
 
 ## deliver
 
@@ -1093,7 +1093,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      # The commit of the gate you run. --cases is newer than v0.1.0.
+      # The commit of the gate you run. --cases is newer than v0.1.1.
       - run: go install github.com/armanfatemi/inbound-gate/cmd/gate@FULL_COMMIT_SHA
       - run: gate test --config gate.yaml --cases gate-tests.yaml
 ```

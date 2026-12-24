@@ -8,8 +8,10 @@ import (
 )
 
 var (
-	// An inline link or image: [text](dest "title") or ![alt](src "title")
-	reInline = anchored(`(!?)\[([^\[\]\n]*)\]\([ \t]*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+("[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)`)
+	// An inline link or image: [text](dest "title") or ![alt](src "title").
+	// As in CommonMark, "<dest>" holds no "<" and "(title)" no "(". That also
+	// bounds the work: an attempt ends where the next link would begin.
+	reInline = anchored(`(!?)\[([^\[\]\n]*)\]\([ \t]*(<[^<>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+("[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)`)
 	// A reference-style use: [text][label], [label][] or [label]
 	reRefUse  = regexp.MustCompile(`\[([^\[\]\n]*)\]\[([^\[\]\n]*)\]|\[([^\[\]\n]+)\]`)
 	reBareURL = regexp.MustCompile(`(?i)\b(?:https?|ftp)://[^\s<>()\[\]"'` + "`" + `]+`)

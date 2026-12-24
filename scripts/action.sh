@@ -120,7 +120,7 @@ else
 fi
 
 "$gate" check -h >/dev/null 2>&1 ||
-	fail "this gate ($version) does not run or has no check command; v0.1.0 does not have it. Use a later release or version: source"
+	fail "this gate ($version) does not run or has no check command; v0.1.0 and v0.1.1 do not have it. Use a later release or version: source"
 
 args=(--config "$GATE_INPUT_CONFIG" --source "$GATE_INPUT_SOURCE" --envelope "$dir/envelope.json" --summary "$GITHUB_STEP_SUMMARY"
 	--event-name "${GATE_INPUT_EVENT_NAME:-$GITHUB_EVENT_NAME}" --event-path "${GATE_INPUT_EVENT_PATH:-$GITHUB_EVENT_PATH}")

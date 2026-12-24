@@ -220,3 +220,25 @@ func TestReleaseToDefaultUsesTheCurrentAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A detector failure turns a delivery into a hold. The text the rule wanted
+// removed must not come back when the event is released.
+func TestDetectorFailureKeepsRedactions(t *testing.T) {
+	st := openStore(t)
+	g := splitGate(t, st, strings.Replace(splitConfig, "to: triage", `to: triage, redact: ["issue.body"]`, 1), false)
+	out := process(g, "issues", issueBody("t", "SECRET WORDS", "NONE"))
+	if p := out.Envelope.Policy; p.Rule != "detector-error" || len(p.Redacted) != 1 || p.Redacted[0] != "issue.body" {
+		t.Fatalf("%+v", p)
+	}
+	id := out.Envelope.EnvelopeID
+	if err := g.Release(context.Background(), id, "me"); err != nil {
+		t.Fatal(err)
+	}
+	q, err := st.GetQuarantine(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(q.Envelope), "SECRET WORDS") || !strings.Contains(string(q.Envelope), `"released":true`) {
+		t.Fatalf("%s", q.Envelope)
+	}
+}

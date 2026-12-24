@@ -11,6 +11,10 @@ import (
 
 type span struct{ start, end int }
 
+// blank reports whether a line is blank to a Markdown parser. A no-break
+// space is not: it goes on with the paragraph or block it is in.
+func blank(line string) bool { return strings.Trim(line, " \t\r\n") == "" }
+
 // lineEnd returns the index just past the line starting at i, newline
 // included.
 func lineEnd(s string, i int) int {
@@ -63,7 +67,7 @@ func codeRegions(s string) []span {
 	for i := 0; i < len(s); {
 		end := lineEnd(s, i)
 		line := s[i:end]
-		if strings.TrimSpace(line) == "" {
+		if blank(line) {
 			clean, raw = true, false
 			i = end
 			continue
@@ -141,7 +145,7 @@ func fenceEnd(s string, i int, ch byte, n int, nested bool) (end int, indented b
 		line := s[i:end]
 		i = end
 		t := strings.TrimLeft(line, " \t")
-		if len(t) == len(line) && strings.TrimSpace(line) != "" {
+		if len(t) == len(line) && !blank(line) {
 			indented = false
 		}
 		if (leadingColumns(line, 0) <= 3 || (nested && indented)) && fenceCloses(t, ch, n) {
@@ -263,16 +267,21 @@ type container struct {
 
 func parseContainer(line string) container {
 	var c container
-	i := 0
+	i, col := 0, 0
+	quoted := false // directly after a quote mark, which takes one column of space
 	for {
-		c.indent = 0
+		from := col
 		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
 			if line[i] == '\t' {
-				c.indent += 4
+				col += 4 - col%4
 			} else {
-				c.indent++
+				col++
 			}
 			i++
+		}
+		c.indent = col - from
+		if quoted && c.indent > 0 {
+			c.indent--
 		}
 		c.content = i
 		if i >= len(line) {
@@ -281,14 +290,17 @@ func parseContainer(line string) container {
 		if line[i] == '>' {
 			c.quotes++
 			i++
+			col++
+			quoted = true
 			continue
 		}
 		n := listMarker(line[i:])
 		if n == 0 {
 			return c
 		}
-		c.marker = true
+		c.marker, quoted = true, false
 		i += n
+		col += n
 	}
 }
 
@@ -339,7 +351,7 @@ func definitions(s string, code []span) []definition {
 		line := s[i:end]
 		c := parseContainer(line)
 		text := line[c.content:]
-		if strings.TrimSpace(text) == "" {
+		if blank(text) {
 			para, def = false, false
 			list = list || c.marker // an empty item, continued below
 			i = end
@@ -418,7 +430,7 @@ func footnoteEnd(s string, i int, def container) int {
 		line := s[i:next]
 		c := parseContainer(line)
 		text := line[c.content:]
-		if strings.TrimSpace(text) == "" {
+		if blank(text) {
 			if c.quotes < def.quotes {
 				return end
 			}
@@ -679,7 +691,7 @@ func footnoteUses(s string, defs []definition) map[string]bool {
 			i = end
 			continue
 		}
-		if fence != 0 && strings.TrimSpace(text) != "" &&
+		if fence != 0 && !blank(text) &&
 			(c.quotes < fenceIn.quotes || (fenceIn.marker && c.content == 0)) {
 			fence, start = 0, i
 		}
@@ -689,7 +701,7 @@ func footnoteUses(s string, defs []definition) map[string]bool {
 				fence = 0
 			}
 			start = end
-		case strings.TrimSpace(text) == "":
+		case blank(text):
 			scan(s[start:i])
 			start, raw, para = end, false, false
 			list = list || c.marker

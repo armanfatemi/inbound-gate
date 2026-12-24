@@ -132,6 +132,18 @@ func cssNumber(v string) (n float64, unit string, ok bool) {
 	for i < len(v) && (isDigit(v[i]) || v[i] == '.' || v[i] == '-' || v[i] == '+') {
 		i++
 	}
+	// An exponent, but not the unit em or ex.
+	if i > 0 && i+1 < len(v) && (v[i] == 'e' || v[i] == 'E') {
+		j := i + 1
+		if v[j] == '-' || v[j] == '+' {
+			j++
+		}
+		if j < len(v) && isDigit(v[j]) {
+			for i = j; i < len(v) && isDigit(v[i]); {
+				i++
+			}
+		}
+	}
 	n, err := strconv.ParseFloat(v[:i], 64)
 	return n, strings.TrimSpace(v[i:]), err == nil
 }
