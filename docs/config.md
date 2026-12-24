@@ -102,17 +102,26 @@ and `concurrency` come from `deliver`.
 Releasing it sends it to its source's default, whoever wrote it, unless you
 pick another: `gate quarantine release <id> --to NAME`. So let the default be
 the least privileged agent. The web UI and the admin API have no such choice;
-use the command for that. Two kinds of held event do remember a destination and go back to
-it on release: one whose delivery failed there, and one the policy would have
-delivered there if a detector had not failed.
+use the command for that.
 
-**Changing destinations.** Queued and held events remember a destination's
-name, not its URL or secret; both are read from the config in use when the
-event is sent. Removing or renaming a destination that still has events is
-safe but needs a hand: queued events move to quarantine with the reason
-`destination "x" is no longer in the config`, and releasing one is refused
-until you put the name back or choose another with `--to`. Events without a
-named destination remember the URL instead.
+Two kinds of held event do remember a destination and go back to it on
+release: one whose delivery failed there, and one the policy would have
+delivered there if a detector had not failed. `gate quarantine list` and
+`show` say where a release goes; `--to default` picks the default instead.
+
+**Changing destinations.** Events remember a destination's name. Its URL and
+secret are read from the config in use when the event is sent, so a new URL or
+a rotated secret applies to queued and held events too. If a config change
+takes away the place an event is bound for, the gate does not guess:
+
+| Change | Queued events | Held events |
+|---|---|---|
+| A named destination is removed or renamed | Move to quarantine: `destination "x" is no longer in the config` | A release is refused until you put the name back or use `--to` |
+| `deliver.url` or a source's `deliver.url` changes | Move to quarantine: `its source's delivery address was changed or removed...` | A release goes to the new address |
+| A source is removed | Delivered if they are for `deliver.url`, otherwise quarantine | A release is refused unless they are for `deliver.url`; use `--to` |
+
+So let the queue drain before you move the default agent (`gate_outbox_depth`
+is 0), or release the events afterwards.
 
 ## audit
 
@@ -600,7 +609,8 @@ after about two seconds; later ones are collected and sent together once per
 count and the first few events (50 in `json`, 10 in `slack`).
 
 Alerts carry metadata only: envelope id, source, event type, rule, reason,
-lowest trust and time. A `json` alert looks like this
+lowest trust and time, and for `delivery_failed` the `destination` (a name from
+`destinations`, or `default`). A `json` alert looks like this
 (only one of its 50 events shown):
 
 ```json
@@ -649,12 +659,15 @@ gate quarantine show env_01M9F00JWY4374Q1VQ7ZJQ7FBW
 gate quarantine drop --rule hidden-content --older-than 72h         # shows what it would do
 gate quarantine drop --rule hidden-content --older-than 72h --yes   # does it
 gate quarantine release env_01M9... env_01M9...                     # ids act at once
+gate quarantine release --rule outside-issues --to triage --yes     # to another destination
 ```
 
 The filters are `--source`, `--type`, `--rule`, `--older-than` and
 `--newer-than`; an event must match all that are given. `release` and `drop`
 with filters only preview until you add `--yes`; `--all` selects every held
-event. Releases are queued oldest first. An event that went to quarantine
+event. Releases are queued oldest first. Each goes to
+the destination in the list, or all go to the one given with `--to`: a name
+from [destinations](#destinations), or `default`. An event that went to quarantine
 because its delivery failed has the rule that delivered it, so after an agent
 outage `--rule <your deliver rule>` finds those without touching the ones
 another rule held.

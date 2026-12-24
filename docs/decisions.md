@@ -104,7 +104,8 @@ Choices the roadmap left to the builder, and the reasons for them.
   That keeps ordering predictable and the load on an agent bounded, and a dead
   agent delays only its own events. One scheduler looks for work with one
   index lookup per destination, so neither the number of goroutines nor the
-  number of queries grows with the queue. Backoff starts at 1 s and doubles to at most 5 min, varied by up to 10% either way.
+  number of queries grows with the queue. Backoff starts at 1 s and doubles to
+  at most 5 min, varied by up to 10% either way.
   A 4xx other than 408, 425 and 429 is treated as a permanent refusal and goes
   to quarantine at once.
 - **The outbox stores a destination's name, never its URL or key.** Both are
@@ -126,8 +127,14 @@ Choices the roadmap left to the builder, and the reasons for them.
   again.** The gate remembers the id and retries only the write. At shutdown,
   open requests get 5 seconds to finish, for the same reason. A crash between
   the two can still send twice: delivery is at least once.
-- **`gate check` refuses rules with `to`.** It decides for a single agent, and
-  answering "deliver" for an event meant for another would be wrong.
+- **`gate check` reports the destination and does not judge it.** It accepts a
+  server's config without its secrets, and cannot know which agent the workflow
+  runs. The `destination` output lets the workflow decide.
+- **An event whose address left the config is held, not redirected.** This
+  covers `deliver.url` too: sending queued events to the old address could
+  reach a host that is someone else's by now, and the new one may be an agent
+  with other rights than the policy had in mind. A release is a person's choice,
+  so it goes to the current address.
 - **A released event that fails delivery again goes back to held**, and an
   outbox entry whose move to quarantine fails is rescheduled, never left due.
 - **Detector failure overrides only delivery.** With `on_error: quarantine`, a

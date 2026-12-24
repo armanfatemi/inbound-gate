@@ -113,6 +113,7 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 		Keys:         cfg.Deliver.Keys,
 		Timeout:      cfg.Deliver.Timeout.D(),
 		Destinations: map[string]deliver.Destination{},
+		DefaultURL:   cfg.DefaultURL,
 		Concurrency:  cfg.Deliver.Concurrency,
 		MaxAttempts:  cfg.Deliver.MaxAttempts,
 		Audit:        auditLog,
@@ -127,19 +128,17 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	go func() { defer wg.Done(); d.Run(runCtx) }()
 	go func() { defer wg.Done(); prune(runCtx, st, cfg.Storage.DedupeWindow.D(), log) }()
 	go func() { defer wg.Done(); g.RunExpiry(runCtx, log) }()
-	if hist != nil {
-		wg.Add(1)
-		go func() { defer wg.Done(); hist.Run(runCtx) }()
-	}
 
-	// Alerts stop last, so that a delivery failing during shutdown is still
-	// reported.
-	stopAlerts := func() {}
+	// The history and alerts stop last, so that they still hear of a delivery
+	// that ends during shutdown.
+	lateCtx, cancelLate := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelLate()
+	var late sync.WaitGroup
+	if hist != nil {
+		late.Go(func() { hist.Run(lateCtx) })
+	}
 	if alerts != nil {
-		alertCtx, cancelAlerts := context.WithCancel(context.WithoutCancel(ctx))
-		done := make(chan struct{})
-		go func() { defer close(done); alerts.Run(alertCtx) }()
-		stopAlerts = func() { cancelAlerts(); <-done }
+		late.Go(func() { alerts.Run(lateCtx) })
 	}
 
 	for _, s := range []struct {
@@ -154,7 +153,7 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	}
 
 	log.Info("inbound gate started", "version", version.Version, "webhooks", ln.Addr().String(), "admin", adminLn.Addr().String(),
-		"storage", cfg.Storage.Path, "deliver_to", cfg.Deliver.URL, "policy_rules", len(cfg.Policy.Rules), "default_action", cfg.Policy.Default)
+		"storage", cfg.Storage.Path, "deliver_to", config.SafeURL(cfg.Deliver.URL), "policy_rules", len(cfg.Policy.Rules), "default_action", cfg.Policy.Default)
 	for _, src := range cfg.Sources {
 		log.Info("source ready", "id", src.ID, "kind", src.Kind, "path", "/in/"+src.ID, "signed", src.Signed())
 		if src.InsecureAllowUnsigned {
@@ -176,7 +175,7 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 			"retention", cfg.UI.Retention.D().String(), "store_content", *cfg.UI.StoreContent)
 	}
 	if insecureURL(cfg.Deliver.URL) {
-		log.Warn("deliver.url uses plain http to a non-local host; envelopes are signed but not encrypted in transit", "url", cfg.Deliver.URL)
+		log.Warn("deliver.url uses plain http to a non-local host; envelopes are signed but not encrypted in transit", "url", config.SafeURL(cfg.Deliver.URL))
 	}
 	for _, name := range cfg.DestinationNames() {
 		dest := cfg.Destinations[name]
@@ -214,7 +213,8 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	_ = adminSrv.Shutdown(shutdownCtx)
 	cancel()
 	wg.Wait()
-	stopAlerts()
+	cancelLate()
+	late.Wait()
 	return runErr
 }
 

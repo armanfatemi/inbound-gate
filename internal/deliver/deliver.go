@@ -49,6 +49,10 @@ type Deliverer struct {
 	// Destinations are the named ones in the current config. Envelopes for
 	// any other name go to quarantine, never to the default.
 	Destinations map[string]Destination
+	// DefaultURL returns the current address for a source's envelopes with no
+	// named destination, given the one stored with the envelope. An envelope
+	// stored for another address goes to quarantine. Nil skips the check.
+	DefaultURL func(source, stored string) (string, bool)
 	// Concurrency is how many envelopes one destination is sent at once.
 	// With 1, the default, they arrive in order.
 	Concurrency int
@@ -294,8 +298,14 @@ func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) error {
 	rec := audit.Record{Source: it.SourceID, EnvelopeID: it.EnvelopeID, Destination: laneName(it.Lane)}
 
 	to, ok := d.target(it.Lane)
+	why := fmt.Sprintf("destination %q is no longer in the config", it.Destination)
+	if ok && it.Destination == "" && d.DefaultURL != nil {
+		var url string
+		url, ok = d.DefaultURL(it.SourceID, it.URL)
+		ok = ok && url == it.URL
+		why = "its source's delivery address was changed or removed in the config while it was queued"
+	}
 	if !ok {
-		why := fmt.Sprintf("destination %q is no longer in the config", it.Destination)
 		return d.quarantine(context.WithoutCancel(ctx), it, rec, it.Attempts, why)
 	}
 	rec.Attempt = attempt

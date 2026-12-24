@@ -173,6 +173,7 @@ type quarantineState struct {
 	HeldSince   time.Time `json:"held_since"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	HasOriginal bool      `json:"has_original"`
+	Destination string    `json:"destination,omitempty"` // where a release sends it; empty for the default
 }
 
 func (s *Server) getEvent(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +192,7 @@ func (s *Server) getEvent(w http.ResponseWriter, r *http.Request) {
 	}{Detail: d}
 	if d.EnvelopeID != "" {
 		if q, err := s.opts.Store.GetQuarantine(r.Context(), d.EnvelopeID); err == nil {
-			out.Quarantine = &quarantineState{Status: q.Status, Reason: q.Reason, HeldSince: q.HeldSince(), UpdatedAt: q.UpdatedAt, HasOriginal: len(q.Original) > 0}
+			out.Quarantine = &quarantineState{Status: q.Status, Reason: q.Reason, HeldSince: q.HeldSince(), UpdatedAt: q.UpdatedAt, HasOriginal: len(q.Original) > 0, Destination: q.Destination}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

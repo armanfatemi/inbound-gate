@@ -67,7 +67,7 @@ func TestParseCheckErrors(t *testing.T) {
 		{"ambiguous", two, "", "--source"},
 		{"unknown source", two, "c", `no github source "c"`},
 		{"generic source", serverConfig, "desk", `no github source "desk"`},
-		{"named destination", "destinations: {t: {url: 'http://t'}}\npolicy: {rules: [{name: r, action: deliver, to: t}]}\n", "", `gate check cannot use "to"`},
+		{"unknown destination", "destinations: {t: {url: 'http://t'}}\npolicy: {rules: [{name: r, action: deliver, to: other}]}\n", "", `no destination "other"`},
 		{"bad action", "policy: {default: allow}\n", "", "policy.default"},
 		{"bad trust", "sources: [{id: a, kind: github, github: {trusted_users: {x: boss}}}]\n", "", "trust level"},
 	} {
@@ -108,5 +108,15 @@ func TestParseCheckDuringRotation(t *testing.T) {
 	}
 	if len(c.Sources[0].Secrets) != 0 {
 		t.Fatal("gate check must not read secrets")
+	}
+}
+
+func TestParseCheckAcceptsDestinations(t *testing.T) {
+	c, err := ParseCheck([]byte("destinations: {t: {url: 'http://t', secret_env: UNSET, previous_secret_env: UNSET2}}\npolicy: {rules: [{name: r, action: deliver, to: t}]}\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Destinations != nil || c.Policy.Rules[0].To != "t" {
+		t.Fatalf("%+v", c)
 	}
 }

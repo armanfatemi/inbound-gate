@@ -109,6 +109,16 @@ func (c *Config) DestinationNames() []string {
 	return names
 }
 
+// DefaultURL returns the address of a source's default destination. For a
+// source that is no longer in the config it is only known if the event was
+// bound for deliver.url itself: recorded is the address stored with the event.
+func (c *Config) DefaultURL(source, recorded string) (string, bool) {
+	if src := c.SourceByID(source); src != nil {
+		return src.DeliverURL, true
+	}
+	return c.Deliver.URL, recorded != "" && recorded == c.Deliver.URL
+}
+
 // SafeURL drops credentials and the query string of a URL, which may hold
 // tokens, so it can be shown.
 func SafeURL(raw string) string {

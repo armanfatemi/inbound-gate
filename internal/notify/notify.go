@@ -59,14 +59,15 @@ const (
 
 // Event describes one held event without its text.
 type Event struct {
-	EnvelopeID string    `json:"envelope_id"`
-	Kind       string    `json:"kind"`
-	Source     string    `json:"source"`
-	EventType  string    `json:"event_type"`
-	Rule       string    `json:"rule"`
-	Reason     string    `json:"reason"`
-	MinTrust   string    `json:"min_trust"`
-	Time       time.Time `json:"time"`
+	EnvelopeID  string    `json:"envelope_id"`
+	Kind        string    `json:"kind"`
+	Source      string    `json:"source"`
+	EventType   string    `json:"event_type"`
+	Rule        string    `json:"rule"`
+	Reason      string    `json:"reason"`
+	MinTrust    string    `json:"min_trust"`
+	Destination string    `json:"destination,omitempty"` // for delivery_failed: which agent
+	Time        time.Time `json:"time"`
 }
 
 // Alert is the body of a json alert.
@@ -189,6 +190,11 @@ func eventOf(rec audit.Record) (Event, bool) {
 		// The recorded reason can contain deliver.url, so say it again here.
 		ev.Kind = KindDeliveryFailed
 		ev.Reason = fmt.Sprintf("delivery failed after %d attempts", rec.Attempt)
+		ev.Destination = clean(rec.Destination, 64)
+		if rec.Attempt == 0 {
+			ev.Reason = "not sent: its destination was removed or its address changed in the config"
+			break
+		}
 		if rec.Attempt == 1 {
 			ev.Reason = "delivery failed after 1 attempt"
 		}

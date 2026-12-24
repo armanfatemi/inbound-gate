@@ -57,7 +57,7 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) err
 			fmt.Fprintf(stdout, "Warning:   %s: %s\n", s.ID, tokenWarning)
 		}
 	}
-	fmt.Fprintf(stdout, "Deliver:   %s\n", cfg.Deliver.URL)
+	fmt.Fprintf(stdout, "Deliver:   %s\n", config.SafeURL(cfg.Deliver.URL))
 	for _, name := range cfg.DestinationNames() {
 		signing := "own signing secret"
 		if with := sharedSecret(cfg, name); len(with) > 0 {

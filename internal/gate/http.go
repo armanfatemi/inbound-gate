@@ -320,14 +320,14 @@ func (g *Gate) releaseLane(q *store.Quarantined, to string) (store.Lane, error) 
 		}
 		return store.Lane{Destination: name}, nil
 	}
-	if q.Destination == "" && q.URL != "" {
-		return store.Lane{URL: q.URL}, nil
+	// The address in the current config, not the one stored with the event:
+	// that one may no longer be the agent's.
+	url, ok := g.cfg.DefaultURL(q.SourceID, q.URL)
+	if !ok {
+		return store.Lane{}, fmt.Errorf("%w: source %q is not in the config, so its default destination is not known; the event stays held; use gate quarantine release --to NAME",
+			config.ErrNoDestination, q.SourceID)
 	}
-	src := g.cfg.SourceByID(q.SourceID)
-	if src == nil {
-		return store.Lane{}, fmt.Errorf("%w: source %q is not in the config, so it has no default destination", config.ErrNoDestination, q.SourceID)
-	}
-	return store.Lane{URL: src.DeliverURL}, nil
+	return store.Lane{URL: url}, nil
 }
 
 // Drop discards a quarantined event; the record is kept for audit.

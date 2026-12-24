@@ -490,3 +490,23 @@ func TestSlackSource(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultURL(t *testing.T) {
+	c, err := Parse([]byte(strings.Replace(minimal, "sources:", "sources:\n  - {id: own, kind: github, secret_env: GH, deliver: {url: 'http://own'}}", 1)), baseEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		source, heldFor, want string
+		ok                    bool
+	}{
+		{"own", "http://old", "http://own", true},
+		{"gone", c.Deliver.URL, c.Deliver.URL, true}, // still the deliver block
+		{"gone", "http://old", "", false},
+		{"gone", "", "", false},
+	} {
+		if got, ok := c.DefaultURL(x.source, x.heldFor); ok != x.ok || (ok && got != x.want) {
+			t.Errorf("%+v: %q %v", x, got, ok)
+		}
+	}
+}

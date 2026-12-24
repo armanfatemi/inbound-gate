@@ -342,8 +342,15 @@ func TestReleaseToAnotherLaneSticks(t *testing.T) {
 	}
 }
 
-// oldSchema is the outbox and quarantine of v0.1.0.
+// oldSchema is a v0.1.0 database with one queued and one held event.
 const oldSchema = `
+CREATE TABLE seen (
+	source_id TEXT NOT NULL,
+	key       TEXT NOT NULL,
+	seen_at   INTEGER NOT NULL,
+	PRIMARY KEY (source_id, key)
+);
+CREATE INDEX seen_at_idx ON seen(seen_at);
 CREATE TABLE outbox (
 	envelope_id     TEXT PRIMARY KEY,
 	source_id       TEXT NOT NULL,
@@ -367,17 +374,28 @@ CREATE TABLE quarantine (
 	created_at  INTEGER NOT NULL,
 	updated_at  INTEGER NOT NULL
 );
+CREATE INDEX quarantine_status_idx ON quarantine(status, created_at);
 INSERT INTO outbox(envelope_id, source_id, url, envelope, attempts, next_attempt_at, created_at) VALUES('o1', 'gh', 'http://agent', '{}', 3, 5, 5);
-INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, created_at, updated_at) VALUES('q1', 'gh', 't', 'http://agent', 'r', '{}', 5, 5);
+INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, created_at, updated_at) VALUES('q1', 'gh', 't', 'http://agent', 'r', CAST('{"policy":{"rule":"hidden"}}' AS BLOB), 5, 5);
 `
 
 func TestMigratesOldDatabase(t *testing.T) {
+	for name, already := range map[string]string{
+		"v0.1.0":            "",
+		"has rule":          `ALTER TABLE quarantine ADD COLUMN rule TEXT NOT NULL DEFAULT ''; UPDATE quarantine SET rule = 'hidden'`,
+		"half destinations": `ALTER TABLE quarantine ADD COLUMN destination TEXT NOT NULL DEFAULT ''`,
+	} {
+		t.Run(name, func(t *testing.T) { testMigration(t, already) })
+	}
+}
+
+func testMigration(t *testing.T, already string) {
 	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(oldSchema); err != nil {
+	if _, err := db.Exec(oldSchema + already); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
@@ -408,7 +426,7 @@ func TestMigratesOldDatabase(t *testing.T) {
 		t.Fatalf("queued event lost: %+v (%v)", due, err)
 	}
 	q, err := s.GetQuarantine(ctx, "q1")
-	if err != nil || q.Destination != "" || q.URL != "http://agent" {
+	if err != nil || q.Destination != "" || q.Rule != "hidden" || q.URL != "http://agent" {
 		t.Fatalf("held event changed: %+v (%v)", q, err)
 	}
 	if err := s.Release(ctx, "q1", agentLane, []byte(`{}`), t0); err != nil {

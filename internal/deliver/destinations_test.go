@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -376,6 +377,107 @@ func TestErrorsDoNotShowTheURL(t *testing.T) {
 		q, err := s.GetQuarantine(context.Background(), "e1")
 		if err != nil || strings.Contains(q.Reason, "hunter") || !strings.Contains(q.Reason, c.want) {
 			t.Errorf("%s: %+v %v", c.url, q, err)
+		}
+	}
+}
+
+// An address that left the config is a removed destination too.
+func TestChangedDefaultAddressGoesToQuarantine(t *testing.T) {
+	old, current := newRecorder(t, nil), newRecorder(t, nil)
+	s := openStore(t)
+	ctx := context.Background()
+	queue(t, s, "e1", strings.Replace(old.URL, "http://", "http://user:hunter2@", 1))
+	queue(t, s, "e2", current.URL)
+	d := &Deliverer{Store: s, Audit: audit.New(false), DefaultURL: func(string, string) (string, bool) { return current.URL, true }}
+	if _, err := d.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.GetQuarantine(ctx, "e1")
+	if err != nil || !strings.Contains(q.Reason, "delivery address") || strings.Contains(q.Reason, "hunter2") {
+		t.Fatalf("%+v %v", q, err)
+	}
+	if len(old.got()) != 0 || !slices.Equal(current.got(), []string{"e2"}) {
+		t.Fatalf("old %v, current %v", old.got(), current.got())
+	}
+}
+
+// Webhooks, releases and expiry write while many destinations deliver. No
+// event may be lost, sent twice, or both expired and sent.
+func TestNothingLostOrDoubledUnderContention(t *testing.T) {
+	const agents, each = 8, 30
+	s := openStore(t)
+	ctx := context.Background()
+	named, seen := map[string]Destination{}, map[string]*recorder{}
+	for a := range agents {
+		name := fmt.Sprintf("a%d", a)
+		seen[name] = newRecorder(t, nil)
+		named[name] = Destination{URL: seen[name].URL, Timeout: 5 * time.Second}
+	}
+	wake := make(chan struct{}, 1)
+	stop := start(t, &Deliverer{Store: s, Destinations: named, Audit: audit.New(false), Wake: wake, Poll: 20 * time.Millisecond})
+	var wg sync.WaitGroup
+	var expired sync.Map
+	for name := range named {
+		wg.Go(func() {
+			for i := range each {
+				id := fmt.Sprintf("%s-%02d", name, i)
+				c := store.Commit{Source: "gh", Keys: []string{id}, At: time.Now(), Action: "deliver", EnvelopeID: id, EventType: "t", Destination: name, Envelope: []byte(`{}`)}
+				if i%3 == 0 {
+					c.Action = "quarantine"
+				}
+				if err := s.Commit(ctx, c); err != nil {
+					t.Error(err)
+				}
+				if c.Action == "quarantine" {
+					// Two operators and the expiry all act on it.
+					var act sync.WaitGroup
+					for range 2 {
+						act.Go(func() {
+							err := s.Release(ctx, id, store.Lane{Destination: name}, []byte(`{}`), time.Now())
+							if err != nil && !errors.Is(err, store.ErrNotHeld) {
+								t.Error(err)
+							}
+						})
+					}
+					act.Go(func() {
+						gone, err := s.ExpireQuarantine(ctx, time.Now().Add(time.Second), time.Now(), 1)
+						if err != nil {
+							t.Error(err)
+						}
+						for _, q := range gone {
+							expired.Store(q.EnvelopeID, true)
+						}
+					})
+					act.Wait()
+				}
+				select {
+				case wake <- struct{}{}:
+				default:
+				}
+			}
+		})
+	}
+	wg.Wait()
+	eventually(t, "outbox drained", func() bool { n, err := s.OutboxDepth(ctx); return err == nil && n == 0 })
+	stop()
+	for name, r := range seen {
+		sent := map[string]int{}
+		for _, id := range r.got() {
+			sent[id]++
+		}
+		for i := range each {
+			id := fmt.Sprintf("%s-%02d", name, i)
+			want := 1
+			if _, ok := expired.Load(id); ok {
+				want = 0
+			}
+			if sent[id] != want {
+				t.Errorf("%s sent %d times, want %d", id, sent[id], want)
+			}
+			delete(sent, id)
+		}
+		if len(sent) > 0 {
+			t.Errorf("%s got others' events: %v", name, sent)
 		}
 	}
 }

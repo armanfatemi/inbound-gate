@@ -193,3 +193,30 @@ func TestReleaseDestination(t *testing.T) {
 		}
 	})
 }
+
+// A default is its source's address in the config in use, not the one that
+// was there when the event was held: that host may belong to anyone by now.
+func TestReleaseToDefaultUsesTheCurrentAddress(t *testing.T) {
+	ctx := context.Background()
+	hidden := issueBody("t", "b <!-- x -->", "NONE")
+	moved := strings.Replace(splitConfig, "http://default.test/events", "http://moved.test/events", 1)
+	st := openStore(t)
+	id := process(splitGate(t, st, splitConfig, true), "issues", hidden).Envelope.EnvelopeID
+	if name, err := splitGate(t, st, moved, true).ReleaseTo(ctx, id, "me", ""); err != nil || name != config.DefaultDestination {
+		t.Fatal(name, err)
+	}
+	if got := lanes(t, st); len(got) != 1 || got[0].URL != "http://moved.test/events" {
+		t.Fatalf("%+v", got)
+	}
+
+	// With the source gone too, there is no address to trust.
+	st = openStore(t)
+	id = process(splitGate(t, st, splitConfig, true), "issues", hidden).Envelope.EnvelopeID
+	g := splitGate(t, st, strings.Replace(moved, "{id: gh,", "{id: gh2,", 1), true)
+	if err := g.Release(ctx, id, "me"); !errors.Is(err, config.ErrNoDestination) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := g.ReleaseTo(ctx, id, "me", "triage"); err != nil {
+		t.Fatal(err)
+	}
+}
