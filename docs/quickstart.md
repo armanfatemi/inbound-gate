@@ -132,6 +132,10 @@ bin/gate test --config examples/github-issue-agent/gate.yaml \
   --expect deliver
 ```
 
+To check many payloads at once, list them in a file for `--cases`;
+[`gate-tests.yaml`](../examples/github-issue-agent/gate-tests.yaml) does so for
+this example. See [testing a config](config.md#testing-a-config).
+
 Edit the `policy` section of the config, run `gate validate`, and try your
 payloads again. Then restart the gate, or [reload it](config.md#reloading) with
 `kill -HUP`. See the [configuration reference](config.md).

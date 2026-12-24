@@ -272,6 +272,17 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **`gate test` skips signature checks by default.** It is for checking
   decisions on saved payloads, which rarely come with valid signatures.
   `--verify` turns the check on.
+- **`gate test --cases` never passes by leaving something out.** No cases, a
+  key without a value, a second YAML document or a missing file is an error,
+  and nothing runs. A rejected request meets no expectation but `action`.
+- **In a case, `redacted` and `modifications` are the whole set.** With a
+  subset, a sanitizer that starts to change more text would go unnoticed. The
+  cost is that a gate upgrade can fail a case by reporting a new kind.
+- **Failed cases exit with status 3**, as in `gate check`: 1 means that nothing
+  was tested. A single `--expect` keeps its status 1, which scripts rely on.
+- **Payload files of cases stay inside the folder of the cases file**, symbolic
+  links included. The file is often part of a pull request, and should not be
+  able to point at other files on the runner.
 - **Audit records exclude text by default.** Logs are often shipped to
   systems with wider access than the gate itself.
 - **Envelope ids** are `env_` plus 26 Crockford base32 characters, sortable by

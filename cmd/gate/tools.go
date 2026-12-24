@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -103,7 +104,10 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) error
 
 Examples:
   gate test --source github --event issues --payload issue.json
-  gate test --source helpdesk --payload ticket.json --headers headers.json --expect quarantine`)
+  gate test --source helpdesk --payload ticket.json --headers headers.json --expect quarantine
+  gate test --config gate.yaml --cases gate-tests.yaml
+
+Exit status with --cases: 0 every case passed, 3 at least one failed, 1 error (nothing was tested), 2 wrong usage.`)
 	cfgPath := configFlag(fs)
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
@@ -111,9 +115,23 @@ Examples:
 	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; gitlab, slack and linear payloads name their own event)")
 	verify := fs.Bool("verify", false, "check the signature in the headers instead of skipping it")
 	expect := fs.String("expect", "", "exit with status 1 unless the action is this (deliver, drop, quarantine, rejected, handshake)")
-	asJSON := fs.Bool("json", false, "print only the envelope as JSON")
+	asJSON := fs.Bool("json", false, "print only the envelope as JSON; with --cases, the results")
+	cases := fs.String("cases", "", "YAML file with payloads and the decisions they must get, instead of one --payload; see docs/config.md")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["cases"] {
+		for _, name := range []string{"source", "payload", "headers", "event", "verify", "expect"} {
+			if given[name] {
+				return fmt.Errorf("%w: --%s does not go with --cases; set it per case in the file (signatures are never checked)", errUsage, name)
+			}
+		}
+		if *cases == "" || fs.NArg() > 0 {
+			return fmt.Errorf("%w: --cases takes one file", errUsage)
+		}
+		return cmdTestCases(ctx, *cfgPath, *cases, *asJSON, stdout)
 	}
 	if *sourceID == "" || *payload == "" {
 		return fmt.Errorf("%w: --source and --payload are required", errUsage)
@@ -154,12 +172,7 @@ Examples:
 	}
 	out := g.Process(ctx, gate.Input{SourceID: *sourceID, Header: h, Body: body, SkipVerify: !*verify, DryRun: true})
 
-	action := "rejected"
-	if out.Envelope != nil {
-		action = string(out.Envelope.Policy.Action)
-	} else if out.Reply != "" {
-		action = "handshake"
-	}
+	action := outcomeAction(out)
 	if *asJSON && out.Envelope != nil {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -174,6 +187,18 @@ Examples:
 		return fmt.Errorf("rejected with HTTP %d", out.Status)
 	}
 	return nil
+}
+
+// outcomeAction is what gate test calls an outcome: the policy's action, or
+// rejected or handshake when there was no decision.
+func outcomeAction(out gate.Outcome) string {
+	switch {
+	case out.Envelope != nil:
+		return string(out.Envelope.Policy.Action)
+	case out.Reply != "":
+		return "handshake"
+	}
+	return "rejected"
 }
 
 func printTestResult(w io.Writer, cfg *config.Config, src *config.Source, out gate.Outcome, verify bool) {
@@ -248,12 +273,16 @@ func readInput(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// readHeaders accepts {"Name": "value"} JSON or "Name: value" lines.
 func readHeaders(path string, h http.Header) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
+	return parseHeaders(raw, h)
+}
+
+// parseHeaders accepts {"Name": "value"} JSON or "Name: value" lines.
+func parseHeaders(raw []byte, h http.Header) error {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.HasPrefix(trimmed, []byte("{")) {
 		var m map[string]string
