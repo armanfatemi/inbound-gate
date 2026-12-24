@@ -40,8 +40,11 @@ type Config struct {
 
 	SanitizeRaw yaml.Node `yaml:"sanitize"`
 
-	// Path is the file the config was loaded from, for messages.
-	Path string `yaml:"-"`
+	// Path is the file the config was loaded from, for messages, Hash its
+	// Fingerprint and LoadedAt when that was.
+	Path     string    `yaml:"-"`
+	Hash     string    `yaml:"-"`
+	LoadedAt time.Time `yaml:"-"`
 }
 
 // Server configures the HTTP listeners.
@@ -64,12 +67,13 @@ type Storage struct {
 
 // Deliver configures where envelopes go.
 type Deliver struct {
-	URL               string   `yaml:"url"`
-	SecretEnv         string   `yaml:"secret_env"`
-	SecretFile        string   `yaml:"secret_file"`
-	PreviousSecretEnv string   `yaml:"previous_secret_env"`
-	Timeout           Duration `yaml:"timeout"`
-	MaxAttempts       int      `yaml:"max_attempts"`
+	URL                string   `yaml:"url"`
+	SecretEnv          string   `yaml:"secret_env"`
+	SecretFile         string   `yaml:"secret_file"`
+	PreviousSecretEnv  string   `yaml:"previous_secret_env"`
+	PreviousSecretFile string   `yaml:"previous_secret_file"`
+	Timeout            Duration `yaml:"timeout"`
+	MaxAttempts        int      `yaml:"max_attempts"`
 	// Concurrency is how many envelopes one destination may be sent at once.
 	Concurrency int `yaml:"concurrency"`
 
@@ -79,11 +83,12 @@ type Deliver struct {
 
 // Destination is a named agent endpoint.
 type Destination struct {
-	URL               string   `yaml:"url"`
-	SecretEnv         string   `yaml:"secret_env"`
-	SecretFile        string   `yaml:"secret_file"`
-	PreviousSecretEnv string   `yaml:"previous_secret_env"`
-	Timeout           Duration `yaml:"timeout"`
+	URL                string   `yaml:"url"`
+	SecretEnv          string   `yaml:"secret_env"`
+	SecretFile         string   `yaml:"secret_file"`
+	PreviousSecretEnv  string   `yaml:"previous_secret_env"`
+	PreviousSecretFile string   `yaml:"previous_secret_file"`
+	Timeout            Duration `yaml:"timeout"`
 
 	// Keys are the resolved signing secrets, current first: its own, or
 	// those of the deliver block when it sets none.
@@ -321,11 +326,16 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return LoadBytes(path, raw)
+}
+
+// LoadBytes is Load for the content of the file at path.
+func LoadBytes(path string, raw []byte) (*Config, error) {
 	c, err := Parse(raw, os.Getenv)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	c.Path = path
+	c.Path, c.Hash, c.LoadedAt = path, Fingerprint(raw), time.Now()
 	return c, nil
 }
 
@@ -500,7 +510,7 @@ func (c *Config) resolve(getenv func(string) string) error {
 	if c.Deliver.SecretEnv == "" && c.Deliver.SecretFile == "" {
 		errs.add("deliver: set secret_env or secret_file; the agent needs it to verify envelopes")
 	}
-	c.Deliver.Keys = signingKeys(&errs, "deliver", getenv, c.Deliver.SecretEnv, c.Deliver.SecretFile, c.Deliver.PreviousSecretEnv)
+	c.Deliver.Keys = signingKeys(&errs, "deliver", getenv, c.Deliver.SecretEnv, c.Deliver.SecretFile, c.Deliver.PreviousSecretEnv, c.Deliver.PreviousSecretFile)
 	if c.Deliver.Timeout < 0 {
 		errs.add("deliver.timeout must be positive")
 	}
@@ -634,30 +644,28 @@ func (c *Config) resolveDestinations(errs *errList, getenv func(string) string) 
 			errs.add("%s: timeout must be positive", where)
 		}
 		if d.SecretEnv == "" && d.SecretFile == "" {
-			if d.PreviousSecretEnv != "" {
-				errs.add("%s: previous_secret_env needs secret_env or secret_file", where)
+			if d.PreviousSecretEnv != "" || d.PreviousSecretFile != "" {
+				errs.add("%s: a previous secret needs secret_env or secret_file", where)
 			}
 			d.Keys = c.Deliver.Keys
 			continue
 		}
-		d.Keys = signingKeys(errs, where, getenv, d.SecretEnv, d.SecretFile, d.PreviousSecretEnv)
+		d.Keys = signingKeys(errs, where, getenv, d.SecretEnv, d.SecretFile, d.PreviousSecretEnv, d.PreviousSecretFile)
 	}
 }
 
 // signingKeys resolves a delivery secret and the one it replaces.
-func signingKeys(errs *errList, where string, getenv func(string) string, env, file, previousEnv string) [][]byte {
+func signingKeys(errs *errList, where string, getenv func(string) string, env, file, previousEnv, previousFile string) [][]byte {
 	var keys [][]byte
 	if key, err := secret(getenv, env, file); err != nil {
 		errs.add("%s: %v", where, err)
 	} else if key != nil {
 		keys = append(keys, key)
 	}
-	if previousEnv != "" {
-		if v := getenv(previousEnv); v != "" {
-			keys = append(keys, []byte(v))
-		} else {
-			errs.add("%s.previous_secret_env: environment variable %s is empty or unset", where, previousEnv)
-		}
+	if key, err := envOrFile(getenv, "previous_secret", previousEnv, previousFile); err != nil {
+		errs.add("%s: previous secret: %v", where, err)
+	} else if key != nil {
+		keys = append(keys, key)
 	}
 	return keys
 }

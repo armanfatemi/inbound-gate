@@ -311,7 +311,7 @@ func TestErrorsNeverShowTheURL(t *testing.T) {
 	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if _, err := tg.post(ctx, []byte("{}")); err == nil || err.Error() != "interrupted by shutdown" {
+	if _, err := tg.post(ctx, []byte("{}")); err == nil || err.Error() != "interrupted by shutdown or a reload" {
 		t.Errorf("cancel: %v", err)
 	}
 }

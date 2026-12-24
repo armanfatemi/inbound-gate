@@ -48,7 +48,7 @@ type Actions interface {
 
 // Options are what the UI reads from.
 type Options struct {
-	Config  *config.Config
+	Config  func() *config.Config // the one in use now; a reload replaces it
 	Store   *store.Store
 	History *history.Recorder
 	Actions Actions
@@ -70,7 +70,7 @@ func New(opts Options) *Server {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	s := &Server{opts: opts, token: opts.Config.Server.AdminToken, mux: http.NewServeMux()}
+	s := &Server{opts: opts, token: opts.Config().Server.AdminToken, mux: http.NewServeMux()}
 
 	api := http.NewServeMux()
 	for _, rt := range s.routes() {

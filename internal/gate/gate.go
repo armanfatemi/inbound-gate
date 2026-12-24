@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/armanfatemi/inbound-gate/envelope"
@@ -30,18 +31,25 @@ import (
 
 // Gate holds the compiled configuration and its collaborators.
 type Gate struct {
-	cfg       *config.Config
-	store     *store.Store
-	audit     *audit.Logger
-	metrics   *audit.Metrics
-	detectors *detector.Set
-	policy    *policy.Engine
-	sources   map[string]*source
-	limits    *ipLimits
+	live    atomic.Pointer[snapshot]
+	store   *store.Store
+	audit   *audit.Logger
+	metrics *audit.Metrics
+	limits  *ipLimits // outlives a reload, so nobody gets a fresh budget from one
 
 	now   func() time.Time
 	newID func() string
 	wake  chan struct{}
+}
+
+// snapshot is one config and everything compiled from it. It never changes:
+// a reload replaces it whole. Each webhook loads it once and uses it to the
+// end, so no decision mixes two configs.
+type snapshot struct {
+	cfg       *config.Config
+	detectors *detector.Set
+	policy    *policy.Engine
+	sources   map[string]*source
 }
 
 type source struct {
@@ -63,11 +71,9 @@ type Options struct {
 // that would otherwise surface on the first webhook.
 func New(cfg *config.Config, st *store.Store, opts Options) (*Gate, error) {
 	g := &Gate{
-		cfg:     cfg,
 		store:   st,
 		audit:   opts.Audit,
 		metrics: opts.Metrics,
-		sources: map[string]*source{},
 		limits:  newIPLimits(),
 		now:     opts.Now,
 		newID:   opts.NewID,
@@ -88,16 +94,44 @@ func New(cfg *config.Config, st *store.Store, opts Options) (*Gate, error) {
 	if g.newID == nil {
 		g.newID = NewEnvelopeID
 	}
-	g.detectors = detector.Build(cfg.Detectors)
-	g.detectors.Observe = func(name, result string, d time.Duration) {
-		g.metrics.Detector.WithLabelValues(name, result).Observe(d.Seconds())
-	}
-	pol, err := policy.Compile(cfg.Policy, g.detectors.Names())
+	s, err := g.compile(cfg)
 	if err != nil {
 		return nil, err
 	}
-	g.policy = pol
+	g.live.Store(s)
+	return g, nil
+}
+
+// Config returns the config in use. Do not change it. Call it again rather
+// than keep the result: a reload replaces it.
+func (g *Gate) Config() *config.Config { return g.live.Load().cfg }
+
+// Reload switches to cfg, or returns every problem that prevents it as a
+// *config.Error and changes nothing. Webhooks already being handled finish
+// with the config they started with.
+func (g *Gate) Reload(cfg *config.Config) error {
+	problems := config.NeedsRestart(g.Config(), cfg)
+	s, err := g.compile(cfg)
+	if err != nil {
+		problems = append(problems, config.Problems(err)...)
+	}
+	if len(problems) > 0 {
+		return &config.Error{Problems: problems}
+	}
+	g.live.Store(s)
+	return nil
+}
+
+func (g *Gate) compile(cfg *config.Config) (*snapshot, error) {
+	s := &snapshot{cfg: cfg, detectors: detector.Build(cfg.Detectors), sources: map[string]*source{}}
+	s.detectors.Observe = func(name, result string, d time.Duration) {
+		g.metrics.Detector.WithLabelValues(name, result).Observe(d.Seconds())
+	}
 	var problems []string
+	var err error
+	if s.policy, err = policy.Compile(cfg.Policy, s.detectors.Names()); err != nil {
+		problems = config.Problems(err)
+	}
 	for i := range cfg.Sources {
 		sc := &cfg.Sources[i]
 		ad, err := adapter.ForSource(sc)
@@ -105,7 +139,7 @@ func New(cfg *config.Config, st *store.Store, opts Options) (*Gate, error) {
 			problems = append(problems, err.Error())
 			continue
 		}
-		g.sources[sc.ID] = &source{
+		s.sources[sc.ID] = &source{
 			cfg:      sc,
 			verifier: auth.ForSource(sc),
 			adapter:  ad,
@@ -115,7 +149,7 @@ func New(cfg *config.Config, st *store.Store, opts Options) (*Gate, error) {
 	if len(problems) > 0 {
 		return nil, &config.Error{Problems: problems}
 	}
-	return g, nil
+	return s, nil
 }
 
 // Wake returns a channel that receives when an envelope is queued.
@@ -138,6 +172,8 @@ type Input struct {
 	SkipVerify bool
 	// DryRun decides without recording anything or writing the audit log.
 	DryRun bool
+
+	snap *snapshot // what decides it; Process fills it in when unset
 }
 
 // Outcome is what happened to one webhook.
@@ -165,7 +201,11 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	contentHash := hex.EncodeToString(sum[:])
 	rec := audit.Record{Source: in.SourceID, RemoteIP: in.RemoteIP, ContentSHA256: contentHash, BodyBytes: len(in.Body), DryRun: in.DryRun}
 
-	src, ok := g.sources[in.SourceID]
+	if in.snap == nil {
+		in.snap = g.live.Load()
+	}
+	snap := in.snap
+	src, ok := snap.sources[in.SourceID]
 	if !ok {
 		return g.reject(in, rec, start, http.StatusNotFound, "unknown source")
 	}
@@ -207,7 +247,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	// still has the same body; a replay with a changed body fails the
 	// signature. (Not so for scheme: token, which signs nothing.)
 	keys := dedupeKeys(res, in.Body, ev.DeliveryID)
-	after := received.Add(-g.cfg.Storage.DedupeWindow.D())
+	after := received.Add(-snap.cfg.Storage.DedupeWindow.D())
 	if g.store != nil {
 		if dup, err := g.store.Seen(ctx, src.cfg.ID, keys, after); err != nil {
 			return g.fail(in, rec, start, err)
@@ -245,17 +285,17 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 
 	// 5. Detectors.
 	var failedClosed []string
-	if g.detectors.Len() > 0 && len(env.Untrusted) > 0 {
+	if snap.detectors.Len() > 0 && len(env.Untrusted) > 0 {
 		din := detector.Input{Source: src.cfg.ID, EventType: ev.Type}
 		for _, f := range env.Untrusted {
 			din.Fields = append(din.Fields, detector.InputField{Name: f.Name, Text: f.Text, Author: f.Author.ID, Trust: string(f.Author.Trust)})
 		}
-		dr := g.detectors.Run(ctx, din)
+		dr := snap.detectors.Run(ctx, din)
 		env.Detectors, failedClosed = dr.Results, dr.FailedClosed
 	}
 
 	// 6. Policy.
-	d := g.policy.Decide(policy.Input{
+	d := snap.policy.Decide(policy.Input{
 		Source: env.Source, EventType: ev.Type, Structural: ev.Structural, StructuralMods: env.Event.Modifications,
 		Fields: env.Untrusted, Detectors: env.Detectors, BodyBytes: len(in.Body),
 	})
@@ -405,7 +445,7 @@ func (g *Gate) finish(in Input, rec audit.Record, start time.Time, outcome strin
 	rec.LatencyMS = ms(time.Since(start))
 	g.audit.Log(rec)
 	label := in.SourceID
-	if _, ok := g.sources[label]; !ok {
+	if _, ok := in.snap.sources[label]; !ok {
 		label = "unknown" // bound the metric's cardinality
 	}
 	g.metrics.Requests.WithLabelValues(label, outcome).Inc()

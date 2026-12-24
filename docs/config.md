@@ -22,6 +22,9 @@ ui:       { ... }    # optional web UI on the admin listener
 
 Durations use Go syntax: `500ms`, `10s`, `5m`, `72h`.
 
+The gate reads the file when it starts. To apply a change to a running gate,
+[reload it](#reloading).
+
 ## server
 
 | Key | Default | |
@@ -45,7 +48,7 @@ Durations use Go syntax: `500ms`, `10s`, `5m`, `72h`.
 |---|---|---|
 | `url` | required | The agent endpoint. Each source can override it with `deliver.url`. |
 | `secret_env` / `secret_file` | required | Delivery secret, shared with the agent, for `X-Gate-Signature`. |
-| `previous_secret_env` | none | During rotation the gate signs with both secrets. |
+| `previous_secret_env` / `previous_secret_file` | none | During rotation the gate signs with both secrets. |
 | `timeout` | `10s` | Per attempt. |
 | `concurrency` | `1` | How many envelopes each destination is sent at once, 1 to 64. With 1, an agent handles one envelope at a time and they arrive in order. Above 1 the gate sends groups of up to this many, **and order is no longer kept**. |
 | `max_attempts` | `8` | Then the envelope moves to quarantine. Retries back off from 1 s, doubling, up to 5 min. A 4xx other than 408, 425 and 429 goes to quarantine at once. |
@@ -91,7 +94,7 @@ policy:
 |---|---|---|
 | `url` | required | The agent endpoint. |
 | `secret_env` / `secret_file` | the `deliver` secret | This agent's delivery secret. Give each agent its own: whoever holds a secret can forge envelopes for every agent that accepts it. `gate validate` says when two destinations share one, and the gate warns at start-up. |
-| `previous_secret_env` | none | As in `deliver`, for rotating this destination's own secret. |
+| `previous_secret_env` / `previous_secret_file` | none | As in `deliver`, for rotating this destination's own secret. |
 | `timeout` | `deliver.timeout` | Per attempt. |
 
 Names use lowercase letters, digits, `-` and `_`. `default` is taken: it
@@ -192,10 +195,11 @@ Every source kind, `github` included, can accept two secrets at once, so a
 secret can change without losing events:
 
 1. Move the secret in use to `previous_secret_env`, put the new one in
-   `secret_env`, and restart the gate. It now accepts both.
+   `secret_env`, and restart the gate. It now accepts both. With `secret_file`
+   and `previous_secret_file`, a [reload](#reloading) is enough.
 2. Change the secret at the sender.
 3. When events signed with the old secret have stopped, retries included,
-   remove `previous_secret_env` and restart.
+   remove `previous_secret_env` and restart (or reload).
 
 ```yaml
     secret_env: GITHUB_WEBHOOK_SECRET
@@ -999,3 +1003,101 @@ The history lives in the same SQLite file as the rest of the gate's state
 enabled; setting `enabled: false` deletes it at the next start. Rejected
 requests are recorded without their body, whatever `store_content` says.
 
+## Reloading
+
+A running gate can load its config again without a restart, so it misses no
+webhooks:
+
+```sh
+gate validate --config /etc/gate/gate.yaml      # look for mistakes first
+kill -HUP <pid of the gate>                     # Linux, macOS
+curl -X POST -H "Authorization: Bearer $GATE_ADMIN_TOKEN" \
+  http://127.0.0.1:9090/admin/reload            # any system, and it tells you the result
+```
+
+The admin endpoint exists only when `server.admin_token_env` is set. Windows
+has no `SIGHUP`, so use the endpoint there. The gate never reloads by itself
+when the file changes: a half-saved file must not go live.
+
+**A reload applies completely or not at all.** The gate reads the config and
+every `*_file` again, and checks and compiles all of it. If anything is wrong
+it logs each problem, keeps the running config and goes on working. Each
+webhook is decided by one config from start to end: the one in use when it
+arrived.
+
+What happens to work in progress:
+
+- Webhooks being received and envelopes being sent finish with the old config.
+  A slow sender can take up to 30 seconds, so a removed webhook secret can be
+  accepted that much longer.
+- Queued envelopes use the new addresses and secrets. If the place one was
+  bound for is gone, it goes to quarantine, as described in
+  [Changing destinations](#destinations).
+- Rate limits keep counting. Nobody gets a new budget from a reload.
+- A shorter `quarantine.retention` deletes the text of older held events within
+  a minute, just as after a restart.
+- If the alert settings changed, alerts already counted are sent to the old
+  targets, with one attempt.
+
+### Secrets
+
+**The environment of a running process cannot change.** A reload cannot see a
+new value for a `*_env` setting; that needs a restart. To rotate a secret
+without one, keep it in a file and use `secret_file`, with
+`previous_secret_file` while both are valid. Only the admin token has no file
+setting.
+
+If a reload finds the same settings and secrets as before, the gate logs a
+warning that nothing changed. The usual cause is a new value in the
+environment.
+
+### What needs a restart
+
+| Setting | |
+|---|---|
+| `server.listen`, `server.admin_listen` | The listeners stay open. |
+| `server.admin_token_env` | It decides which admin routes exist. |
+| `storage.path` | |
+| `audit` | All of it. A reload does not reopen `audit.file` either; when you rotate that log, copy and truncate it. |
+| `ui` | All of it. |
+
+If one of these changed, the gate **refuses the whole reload** and names the
+setting. Nothing in the file is applied, so the running config is never a mix
+that no file describes. Restart, or put the old value back and reload again.
+
+### systemd and Docker
+
+```ini
+[Service]
+ExecStart=/usr/local/bin/gate serve --config /etc/gate/gate.yaml
+ExecReload=/usr/local/bin/gate validate --config /etc/gate/gate.yaml
+ExecReload=/bin/kill -HUP $MAINPID
+```
+
+`systemctl reload` then fails if the file has mistakes. It does not notice a
+setting that needs a restart; look at the log for that.
+
+```sh
+docker kill --signal=HUP <container>
+```
+
+In Docker, mount the **directory** that holds the config, not the file itself.
+Many editors save by replacing the file, and a container with a single file
+mounted keeps seeing the old one. For the same reason, write a new config to
+another name in the same directory and rename it, so that the gate can never
+read half of it.
+
+### Did it work?
+
+The log says `config reloaded`, or `config not reloaded` after one line per
+problem. The endpoint answers 200 with `"status": "success"` or `"unchanged"`,
+or 422 with `"failed"` and the list of `problems`. Each attempt also leaves an
+audit record (`stage` is `config_reloaded` or `config_reload_failed`) and
+counts in `gate_config_reloads_total{result}`.
+`gate_config_last_load_success_timestamp_seconds` is when the running config
+was loaded. An alert on `increase(gate_config_reloads_total{result="failed"}[10m]) > 0`
+catches a refused reload.
+
+Logs, audit records, the endpoint and the web UI identify a config by
+`config_sha256`, the first 12 digits of the file's hash. Compare it with
+`sha256sum gate.yaml`. It covers the file only, not the secrets it points to.

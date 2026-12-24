@@ -58,7 +58,7 @@ func TestLatencyBudget(t *testing.T) {
 
 func measureLatency(t *testing.T, withHistory bool) {
 	h := newHarness(t, "")
-	h.g.cfg.Server.MaxBodyBytes = 1 << 20
+	h.g.Config().Server.MaxBodyBytes = 1 << 20
 	if withHistory {
 		rec, err := history.Open(context.Background(), h.st.DB(), history.Options{Retention: time.Hour, MaxEvents: 1000, StoreContent: true})
 		if err != nil {
@@ -100,7 +100,7 @@ func measureLatency(t *testing.T, withHistory bool) {
 
 func BenchmarkIngress50KB(b *testing.B) {
 	h := newHarness(&testing.T{}, "")
-	h.g.cfg.Server.MaxBodyBytes = 1 << 20
+	h.g.Config().Server.MaxBodyBytes = 1 << 20
 	handler := h.g.Handler()
 	bodies := make([][]byte, b.N)
 	for i := range bodies {

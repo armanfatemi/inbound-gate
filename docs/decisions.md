@@ -236,6 +236,24 @@ Choices the roadmap left to the builder, and the reasons for them.
   expired event is one nobody looked at, and that should be visible. One SQL
   statement checks that the event is still held and expires it, so it cannot
   also be released.
+- **A reload swaps one pointer.** The config and everything compiled from it
+  form a snapshot that never changes. A webhook loads the snapshot once and
+  keeps it; delivery, expiry, the UI and the history ask for the current one
+  each time they need a setting. So there is no moment without a policy and no
+  list of parts to update in the right order. Only the alert senders are
+  replaced separately, because they have goroutines and unsent counts.
+- **A reload that needs a restart is refused, not applied in part.** Applying
+  the rest would leave a running config that matches no file, and a hash in the
+  log that describes something else. The cost is that an urgent change has to
+  wait until the other one is taken out of the file.
+- **No file watching.** An editor can save a file in several steps, and a
+  truncated policy can be valid YAML. A person or a deploy tool says when the
+  file is ready.
+- **`SIGHUP` reloads, so it no longer stops the gate.** That includes closing
+  the terminal a gate runs in. Use Ctrl-C or `SIGTERM` to stop it.
+- **Rate limit state survives a reload**, and changed limits keep the tokens a
+  client had already spent. Otherwise every reload would hand a flooding client
+  a full burst.
 - **Alerts are counted in memory, one summary per target.** Adding an event
   updates a counter, so a flood costs neither memory nor messages and nothing
   waits. The price is that a crash loses an unsent alert; the quarantine and
@@ -266,7 +284,8 @@ Choices the roadmap left to the builder, and the reasons for them.
 `gate_destination_attempts_total{destination,result}`,
 `gate_outbox_depth`, `gate_detector_duration_seconds{detector,result}`,
 `gate_quarantine_held`, `gate_quarantine_oldest_age_seconds`,
-`gate_notifications_total{target,result}`.
+`gate_notifications_total{target,result}`, `gate_config_reloads_total{result}`,
+`gate_config_last_load_success_timestamp_seconds`.
 
 The two quarantine gauges are read from the database on each scrape, so they
 include changes made by the CLI.
