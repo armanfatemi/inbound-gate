@@ -37,6 +37,7 @@ type Record struct {
 	DeliveryID    string                    `json:"delivery_id,omitempty"`
 	EventType     string                    `json:"event_type,omitempty"`
 	Verified      *bool                     `json:"verified,omitempty"`
+	Auth          string                    `json:"auth,omitempty"` // "token" when a shared token was accepted instead of a signature
 	Action        string                    `json:"action,omitempty"`
 	Rule          string                    `json:"rule,omitempty"`
 	Reason        string                    `json:"reason,omitempty"`

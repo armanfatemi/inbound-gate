@@ -23,9 +23,11 @@ cover:
 
 # Runs every fuzz target for FUZZTIME each.
 fuzz:
-	@for target in $$($(GO) test -list '^Fuzz' ./internal/sanitize/ | grep '^Fuzz'); do \
-		echo "fuzz $$target"; \
-		$(GO) test -run '^$$' -fuzz "^$$target$$" -fuzztime $(FUZZTIME) ./internal/sanitize/ || exit 1; \
+	@for pkg in ./internal/sanitize/ ./internal/auth/; do \
+		for target in $$($(GO) test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
+			echo "fuzz $$target"; \
+			$(GO) test -run '^$$' -fuzz "^$$target$$" -fuzztime $(FUZZTIME) $$pkg || exit 1; \
+		done; \
 	done
 
 vet:

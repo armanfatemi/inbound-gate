@@ -166,26 +166,30 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	}
 
 	// 1. Authenticate.
-	verified := true
-	var timestamp string
+	res := auth.Result{Verified: true}
+	if src.cfg.TokenOnly() {
+		res = auth.Result{Method: auth.MethodToken}
+	}
 	if !in.SkipVerify {
-		res, err := src.verifier.Verify(in.Header, in.Body, received)
-		if err != nil {
+		var err error
+		if res, err = src.verifier.Verify(in.Header, in.Body, received); err != nil {
 			return g.reject(in, rec, start, http.StatusUnauthorized, "authentication failed: "+err.Error())
 		}
-		verified, timestamp = res.Verified, res.Timestamp
 	}
-	rec.Verified = &verified
+	rec.Verified, rec.Auth = &res.Verified, res.Method
 
 	// 2. Classify.
 	ev, err := src.adapter.Adapt(adapter.Request{Header: in.Header, Body: in.Body})
 	if err != nil {
 		return g.reject(in, rec, start, http.StatusBadRequest, err.Error())
 	}
+	if ev.DeliveryID == "" {
+		ev.DeliveryID = res.DeliveryID
+	}
 	rec.EventType, rec.DeliveryID = ev.Type, ev.DeliveryID
 
 	if ev.Reply != "" {
-		if !verified {
+		if !res.Verified {
 			return g.reject(in, rec, start, http.StatusUnauthorized, "authentication failed: a handshake must be signed")
 		}
 		return g.handshake(in, rec, start, ev.Reply)
@@ -193,8 +197,8 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 
 	// 3. Replay and duplicate check. A replay with a forged delivery id
 	// still has the same body; a replay with a changed body fails the
-	// signature.
-	keys := dedupeKeys(timestamp, in.Body, ev.DeliveryID)
+	// signature. (Not so for scheme: token, which signs nothing.)
+	keys := dedupeKeys(res, in.Body, ev.DeliveryID)
 	after := received.Add(-g.cfg.Storage.DedupeWindow.D())
 	if g.store != nil {
 		if dup, err := g.store.Seen(ctx, src.cfg.ID, keys, after); err != nil {
@@ -209,7 +213,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 		GateVersion:   version.Version,
 		EnvelopeID:    g.newID(),
 		ReceivedAt:    received,
-		Source:        envelope.Source{ID: src.cfg.ID, Kind: src.cfg.Kind, Verified: verified, DeliveryID: ev.DeliveryID},
+		Source:        envelope.Source{ID: src.cfg.ID, Kind: src.cfg.Kind, Verified: res.Verified, Auth: res.Method, DeliveryID: ev.DeliveryID},
 		Event:         envelope.Event{Type: ev.Type, Structural: ev.Structural},
 		ContentSHA256: contentHash,
 	}
@@ -306,14 +310,19 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 }
 
 // dedupeKeys are the keys an event is remembered by: the delivery id and a
-// hash of the signed timestamp and body, so a replay with a forged delivery
-// id is still caught. The cost: for a sender that signs no timestamp, two
-// distinct events with byte-identical bodies inside dedupe_window count as
-// one, because nothing signed tells them apart from a replay.
-func dedupeKeys(timestamp string, body []byte, deliveryID string) []string {
+// hash of everything signed (timestamp, message id where the scheme has one,
+// and body), so a replay with a forged delivery id is still caught. The
+// cost: for a sender that signs neither timestamp nor id, two distinct
+// events with byte-identical bodies inside dedupe_window count as one,
+// because nothing signed tells them apart from a replay.
+func dedupeKeys(signed auth.Result, body []byte, deliveryID string) []string {
 	h := sha256.New()
-	h.Write([]byte(timestamp))
+	h.Write([]byte(signed.Timestamp))
 	h.Write([]byte{0})
+	if signed.DeliveryID != "" {
+		h.Write([]byte(signed.DeliveryID))
+		h.Write([]byte{0})
+	}
 	h.Write(body)
 	keys := []string{"body:" + hex.EncodeToString(h.Sum(nil))}
 	if deliveryID != "" {

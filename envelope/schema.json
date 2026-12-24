@@ -50,6 +50,12 @@
           "type": "boolean",
           "description": "True when the sender's signature was checked and matched."
         },
+        "auth": {
+          "enum": [
+            "token"
+          ],
+          "description": "Present when the sender presented a shared token instead of a signature. The token does not cover the body, so verified is false."
+        },
         "delivery_id": {
           "type": "string"
         }

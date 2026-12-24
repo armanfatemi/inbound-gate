@@ -90,8 +90,32 @@ sources:
 | Key | |
 |---|---|
 | `secret_env` / `secret_file` | Webhook secret. Required unless `insecure_allow_unsigned: true`, which logs a warning at start-up. |
+| `previous_secret_env` / `previous_secret_file` | The secret being rotated out. Requests made with either secret are accepted. See [Rotating a webhook secret](#rotating-a-webhook-secret). |
 | `allow_ips` | Requests from other addresses get 403. |
 | `rate_limit` | Token bucket per source **and client address**, checked before the signature, so unsigned floods from one address do not use up the real sender's budget. Over the limit gets 429 with `Retry-After`. Behind a proxy, set `server.trusted_proxies` or every request shares the proxy's budget. |
+
+### Rotating a webhook secret
+
+Every source kind, `github` included, can accept two secrets at once, so a
+secret can change without losing events:
+
+1. Move the secret in use to `previous_secret_env`, put the new one in
+   `secret_env`, and restart the gate. It now accepts both.
+2. Change the secret at the sender.
+3. When events signed with the old secret have stopped, retries included,
+   remove `previous_secret_env` and restart.
+
+```yaml
+    secret_env: GITHUB_WEBHOOK_SECRET
+    previous_secret_env: GITHUB_WEBHOOK_SECRET_OLD
+```
+
+If the sender generates the new secret itself, it may sign with both for a
+while (Stripe does); start at step 2 and do step 1 before that period ends.
+
+`gate validate` and the start-up log say while a rotation is active. The old
+secret works until you remove it, so if it leaked, finish quickly. The gate
+does not record which of the two secrets a request used.
 
 ### GitHub sources
 
@@ -235,7 +259,18 @@ webhooks, so it cannot go through the gate.
 
 ### Generic sources
 
-For any sender that signs JSON with an HMAC.
+For any sender that signs JSON with an HMAC, or that can at least send a
+secret token. `signature.scheme` picks how requests are checked:
+
+| `scheme` | For | Other `signature` keys |
+|---|---|---|
+| `hmac` (default) | An HMAC in a header, described key by key as below. | `header` (required), `prefix`, `encoding`, `algorithm`, `timestamp_header`, `signed_payload`, `tolerance` |
+| `standard-webhooks` | [Standard Webhooks](https://www.standardwebhooks.com/), used by OpenAI, GitLab, Svix and others. | `tolerance` (default `5m`) |
+| `stripe` | The [`Stripe-Signature`](https://docs.stripe.com/webhooks) header. | `tolerance` (default `5m`) |
+| `token` | A static secret in a header. **Weaker**; see [Token sources](#token-sources). | `header` (required), `prefix` |
+
+A setting that contradicts the scheme is a config error. Ready-made settings
+for some providers are [below](#settings-for-common-providers).
 
 ```yaml
   - id: helpdesk
@@ -268,8 +303,8 @@ For any sender that signs JSON with an HMAC.
 ```
 
 Replay protection remembers each event by its delivery id and by a hash of
-the signed timestamp and body for `storage.dedupe_window`. A sender that signs
-no timestamp cannot be told apart from a replay when it sends a byte-identical
+the signed timestamp, signed message id (`standard-webhooks` only) and body for `storage.dedupe_window`. A sender that signs
+neither timestamp nor id cannot be told apart from a replay when it sends a byte-identical
 body twice, so the second is treated as a duplicate; have such senders sign a
 timestamp or include an event id in the body.
 
@@ -277,6 +312,92 @@ Paths use dots and `[*]` for every element of a list. In an authored field
 with `[*]`, `author_path` and `trust_path` are read from the same element.
 Use `author` for a fixed author. Trust levels, lowest to highest: `unknown`,
 `external`, `contributor`, `collaborator`, `member`, `owner`.
+
+#### Standard Webhooks
+
+- The gate reads `webhook-id`, `webhook-timestamp` and `webhook-signature`,
+  or the same three with Svix's `svix-` prefix. It never mixes the two sets.
+- Give the secret exactly as the sender shows it. `whsec_` is removed and the
+  rest is base64-decoded; a secret that is not base64 is a config error.
+- The signed message id becomes the delivery id unless `delivery_id` is set.
+  An id with a `.` is refused: `.` separates the signed parts, so such an id
+  would make it unclear what was signed.
+- Only symmetric `v1` signatures are checked. A sender that signs only with
+  asymmetric keys (`whpk_`, `v1a`, `v2a`) cannot be used yet.
+
+#### Stripe
+
+- Use the endpoint's signing secret as it is, including `whsec_`.
+- Only `v1` signatures count. `v0`, which Stripe adds in sandboxes, and the
+  unsigned debugging entries are ignored.
+
+#### Token sources
+
+Some senders cannot sign and only repeat a fixed secret in a header.
+`scheme: token` accepts those, and it is much weaker than a signature:
+
+- **The token does not cover the body.** Someone who can change the request
+  on its way is not detected.
+- **Replays with a changed body are not caught.** Only an identical body, or
+  a known delivery id, is recognised as a duplicate.
+- **Anyone who sees one request has the token** and can send any event.
+
+So the envelope says `"verified": false` and `"auth": "token"`, and policy
+rules see the same in `source.verified` and `source.auth`. A rule that needs
+`source.verified` does not match these events. `gate validate` and the
+start-up log warn about each token source. Use a signing scheme if the sender
+has one; otherwise require HTTPS, use a long random token
+(`openssl rand -hex 32`), and set `allow_ips` if the sender publishes its
+addresses.
+
+```yaml
+  - id: telegram
+    kind: generic
+    secret_env: TELEGRAM_WEBHOOK_TOKEN
+    signature: {scheme: token, header: X-Telegram-Bot-Api-Secret-Token}
+    delivery_id: {path: update_id}
+```
+
+For a bearer token use `header: Authorization` and `prefix: "Bearer "`.
+
+#### Limits on signature headers
+
+For every scheme, a header with more than 16 signatures is refused. The
+presets are stricter than `hmac`: they also refuse a signature header over
+8 KiB, an authentication header sent twice, and any timestamp that is not
+plain Unix seconds.
+
+#### Settings for common providers
+
+Add these lines to a source with `kind: generic` and a `secret_env`. They come
+from the provider's documentation, linked in the first column (read in
+December 2026), and have not been tried against the live services. Fields not
+listed under `fields` arrive as untrusted text with an unknown author, so map
+the ones your policy or agent relies on.
+
+<!-- provider-table -->
+| Provider | `signature` | `event_type` | `delivery_id` |
+|---|---|---|---|
+| [OpenAI](https://platform.openai.com/docs/guides/webhooks) | `signature: {scheme: standard-webhooks}` | `event_type: {path: type}` | signed id |
+| [GitLab](https://docs.gitlab.com/user/project/integrations/webhooks/), signing token (19.0 or later) | `signature: {scheme: standard-webhooks}` | `event_type: {path: object_kind}` | signed id |
+| [GitLab](https://docs.gitlab.com/user/project/integrations/webhooks/), secret token (weaker) | `signature: {scheme: token, header: X-Gitlab-Token}` | `event_type: {path: object_kind}` | `delivery_id: {header: Idempotency-Key}` |
+| [Svix](https://docs.svix.com/receiving/verifying-payloads/how-manual) senders | `signature: {scheme: standard-webhooks}` | depends on the sender | signed id |
+| [Stripe](https://docs.stripe.com/webhooks) | `signature: {scheme: stripe}` | `event_type: {path: type}` | `delivery_id: {path: id}` |
+| [Linear](https://linear.app/developers/webhooks) | `signature: {header: Linear-Signature}` | `event_type: {header: Linear-Event}` | `delivery_id: {header: Linear-Delivery}` |
+| [Sentry](https://docs.sentry.io/organization/integrations/integration-platform/webhooks/) | `signature: {header: Sentry-Hook-Signature}` | `event_type: {header: Sentry-Hook-Resource}` | `delivery_id: {header: Request-ID}` |
+| [PagerDuty](https://docs.pagerduty.com/developer/verifying-webhook-signatures) v3 | `signature: {header: X-PagerDuty-Signature, prefix: "v1="}` | `event_type: {path: event.event_type}` | `delivery_id: {path: event.id}` |
+| [Zendesk](https://developer.zendesk.com/documentation/webhooks/verifying/) | `signature: {header: X-Zendesk-Webhook-Signature, encoding: base64, timestamp_header: X-Zendesk-Webhook-Signature-Timestamp, signed_payload: "{timestamp}{body}"}` | depends on the body you define | `delivery_id: {header: X-Zendesk-Webhook-Invocation-Id}` |
+| [Jira Cloud](https://developer.atlassian.com/cloud/jira/platform/webhooks/) | `signature: {header: X-Hub-Signature, prefix: "sha256="}` | `event_type: {path: webhookEvent}` | `delivery_id: {header: X-Atlassian-Webhook-Identifier}` |
+| [Shopify](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries), classic webhooks | `signature: {header: X-Shopify-Hmac-Sha256, encoding: base64}` | `event_type: {header: X-Shopify-Topic}` | `delivery_id: {header: X-Shopify-Webhook-Id}` |
+| [Typeform](https://www.typeform.com/developers/webhooks/secure-your-webhooks/) | `signature: {header: Typeform-Signature, prefix: "sha256=", encoding: base64}` | `event_type: {path: event_type}` | `delivery_id: {path: event_id}` |
+| [Telegram](https://core.telegram.org/bots/api#setwebhook) (weaker) | `signature: {scheme: token, header: X-Telegram-Bot-Api-Secret-Token}` | none | `delivery_id: {path: update_id}` |
+<!-- /provider-table -->
+
+Linear and Sentry send a timestamp header, but it is not part of what they
+sign, so the gate cannot use it to reject old requests; replays are caught
+by `storage.dedupe_window` only. The same holds for every row without a
+signed timestamp (PagerDuty, Jira,
+Shopify, Typeform and the token sources).
 
 ## detectors
 
@@ -326,7 +447,7 @@ Variables available in `when`:
 
 | Variable | Type | |
 |---|---|---|
-| `source` | map | `id`, `kind`, `verified`, `delivery_id` |
+| `source` | map | `id`, `kind`, `verified`, `auth`, `delivery_id`. `verified` is true only when a signature over the body matched. `auth` is `"token"` for [token sources](#token-sources) and `""` for all others |
 | `event.type` | string | e.g. `issues.opened`, `push` |
 | `event.structural` | map | Provider-generated values by path, e.g. `event.structural["repository.full_name"]` |
 | `sender` | string | `event.structural["sender.login"]` (GitHub), or `""` |

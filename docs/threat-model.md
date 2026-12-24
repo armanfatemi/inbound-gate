@@ -35,11 +35,13 @@ the agent at all.
 
 | Threat | How |
 |---|---|
-| Forged events | Each source's HMAC signature is checked before the body is parsed. Unsigned sources must be marked `insecure_allow_unsigned`, and the gate warns at start-up. |
-| Replays | Deduplication on the provider's delivery id **and** on a hash of the signed timestamp and body, so a captured delivery sent again with a new delivery id is still caught. Sources with a signed timestamp also reject anything outside `tolerance`; the config refuses a timestamp header that is not part of the signed payload. |
-| Tampering in transit (source to gate) | The signature covers the whole body. |
+| Forged events | Each source's HMAC signature is checked before the body is parsed. Unsigned sources must be marked `insecure_allow_unsigned`, and the gate warns at start-up. Sources with `scheme: token` prove only that the sender knows a shared secret; see [below](#what-this-does-not-stop). |
+| Replays | Deduplication on the provider's delivery id **and** on a hash of the signed timestamp, message id (where the scheme signs one) and body, so a captured delivery sent again with a new delivery id is still caught. Sources with a signed timestamp also reject anything outside `tolerance`; the config refuses a timestamp header that is not part of the signed payload. |
+| Tampering in transit (source to gate) | The signature covers the whole body. Not so for `scheme: token`, where nothing does. |
 | Tampering in transit (gate to agent) | The envelope is signed with your delivery secret; consumers verify it. Use HTTPS for remote agents: the signature does not encrypt. |
 | Oversized and malformed bodies | Rejected with 413 or 400 before parsing; never partially parsed. |
+| Hostile signature headers | At most 16 signatures are considered, and the body is hashed once per configured secret however many there are. The preset schemes also bound the header's size, refuse repeated headers and accept one spelling of a timestamp. The header parsers are fuzzed. |
+| Ambiguous signed content | Standard Webhooks signs `id.timestamp.body`; ids containing `.` are refused, so one signature cannot be read as covering a different id, timestamp and body. |
 | Floods | Rate limits per source and client address, checked before the signature (429), and IP allow-lists (403). Cleaning work per field is bounded, and HTML is tokenized in linear time. |
 | Text a human cannot see | HTML comments, hidden elements, invisible and bidirectional Unicode, tag characters, variation-selector runs, chat-template role tokens and hidden Markdown are removed, and each removal is reported in the envelope's `modifications`. The starter policy quarantines any event where this happened. |
 | Authored text posing as metadata | Adapters split each payload into `event.structural` (values the provider generated, such as numbers, ids and logins) and `untrusted` (anything a person typed, including issue titles, branch names and commit messages). Hidden characters are removed from structural values as well, and reported. Unknown GitHub fields are dropped. |
@@ -69,6 +71,18 @@ modelled on published attacks, and runs in CI.
   no timestamp, so a captured delivery replayed after its dedupe keys expire
   (72 hours by default) is accepted as new. Raise `storage.dedupe_window` if
   that matters; the cost is a larger database.
+- **Changed or forged events from token sources.** With `scheme: token` the
+  sender only repeats a fixed secret. It does not cover the body, so the gate
+  cannot tell whether the body was altered, cannot catch a replay whose body
+  was changed, and accepts any event from anyone who has seen one request (a
+  proxy, a request log). A delivery id sent with it is not protected either.
+  These events carry `source.verified: false` and `source.auth: "token"`;
+  hold them to the policy you would use for unsigned ones.
+- **Replays from other senders that sign no timestamp**, once `dedupe_window`
+  has passed, as for GitHub above. The
+  [provider table](config.md#settings-for-common-providers) says which.
+- **A leaked secret during rotation.** Both secrets work until
+  `previous_secret_*` is removed.
 - **Label-like names chosen by maintainers.** Label and discussion category
   names stay structural because only people with triage rights create them;
   they are cleaned of hidden characters but not otherwise checked.
@@ -99,10 +113,12 @@ GitHub / sender ──signed──▶ gate ──signed envelope──▶ agent 
                                                          be least-privilege)
 ```
 
-Secrets: one webhook secret per source, one delivery secret shared with the
+Secrets: one webhook secret per source (two while it is being rotated), one delivery secret shared with the
 agent, and an optional admin token. All come from environment variables or
 files, never from the config file. Rotate the delivery secret with
 `previous_secret_env`: the gate signs with both while consumers move over.
+Rotate a source's webhook secret with its own `previous_secret_env` or
+`previous_secret_file`: the gate accepts both while the sender moves over.
 
 The admin listener (metrics, health, quarantine API, web UI) binds to `127.0.0.1` by
 default and the quarantine API is off unless `admin_token_env` is set. Do not

@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -25,6 +24,8 @@ import (
 	"github.com/armanfatemi/inbound-gate/internal/history"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
+
+const tokenWarning = "scheme token does not cover the body: changed bodies are not detected, and anyone who sees one request can send others; use a signing scheme if the sender offers one"
 
 func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("validate", stderr, "Check a config file, including policy expressions and field paths.")
@@ -43,10 +44,21 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) err
 	fmt.Fprintf(stdout, "Webhooks:  %s\n", cfg.Server.Listen)
 	for _, s := range cfg.Sources {
 		signed := "signed"
-		if len(s.Secrets) == 0 {
+		switch {
+		case s.TokenOnly():
+			signed = "TOKEN ONLY"
+		case !s.Signed():
 			signed = "UNSIGNED"
 		}
+		if s.Rotating() {
+			signed += ", rotation active (the previous secret is accepted too)"
+		}
 		fmt.Fprintf(stdout, "  POST /in/%-20s %-8s %s\n", s.ID, s.Kind, signed)
+	}
+	for _, s := range cfg.Sources {
+		if s.TokenOnly() {
+			fmt.Fprintf(stdout, "Warning:   %s: %s\n", s.ID, tokenWarning)
+		}
 	}
 	fmt.Fprintf(stdout, "Deliver:   %s\n", cfg.Deliver.URL)
 	fmt.Fprintf(stdout, "Policy:    %d rules, default %s\n", len(cfg.Policy.Rules), cfg.Policy.Default)
@@ -155,6 +167,9 @@ func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify b
 	sig := "skipped (use --verify to check it)"
 	if verify {
 		sig = "verified"
+		if src.TokenOnly() {
+			sig = "not used: the token matched, but it does not cover the body"
+		}
 	}
 	if out.Reply != "" {
 		fmt.Fprintf(w, "handshake: HTTP %d, answered with %q; no event is created\n", out.Status, out.Reply)
@@ -406,7 +421,6 @@ Example:
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	now := strconv.FormatInt(time.Now().Unix(), 10)
 	switch src.Kind {
 	case config.KindGitHub:
 		if *event == "" {
@@ -414,14 +428,8 @@ Example:
 		}
 		req.Header.Set("X-GitHub-Event", *event)
 		req.Header.Set("X-GitHub-Delivery", randomID())
-		if v, ok := auth.ForSource(src).(*auth.HMAC); ok {
-			req.Header.Set(v.Header, v.Sign(body, ""))
-		}
 	case config.KindSlack:
-		if v, ok := auth.ForSource(src).(*auth.HMAC); ok {
-			req.Header.Set(v.TimestampHeader, now)
-			req.Header.Set(v.Header, v.Sign(body, now))
-		}
+		// The signature headers are all it needs.
 	default:
 		if *event != "" && src.EventType.Header != "" {
 			req.Header.Set(src.EventType.Header, *event)
@@ -429,12 +437,10 @@ Example:
 		if src.DeliveryID.Header != "" {
 			req.Header.Set(src.DeliveryID.Header, randomID())
 		}
-		if v, ok := auth.ForSource(src).(*auth.HMAC); ok {
-			if v.TimestampHeader != "" {
-				req.Header.Set(v.TimestampHeader, now)
-			}
-			req.Header.Set(v.Header, v.Sign(body, now))
-		}
+	}
+	// Last, so nothing above can replace a signed header.
+	if s, ok := auth.ForSource(src).(auth.Signer); ok {
+		s.SignRequest(req.Header, body, "msg_"+randomID(), time.Now())
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

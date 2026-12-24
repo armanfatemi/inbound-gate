@@ -77,6 +77,23 @@ Choices the roadmap left to the builder, and the reasons for them.
   the signed timestamp and body. A replay with a forged delivery id is caught
   by the second. The cost is that a sender without a signed timestamp cannot
   send two byte-identical bodies within the dedupe window.
+  Standard Webhooks also signs a message id; it joins that hash, so two events
+  with the same body in the same second stay two events.
+- **A shared token does not make a source verified.** `source.verified` has
+  always meant that a signature over the body matched, and agents and policies
+  rely on that. Token sources get `verified: false` and the additional
+  `source.auth: "token"`, which tells them apart from unsigned sources. The
+  field appears for token sources only, so envelopes from all others are
+  unchanged.
+- **Signature presets fix every parameter.** A setting that contradicts one is
+  an error rather than an override, so `scheme: stripe` always means what
+  Stripe documents. Presets refuse what a real sender never sends (repeated
+  headers, signed or oversized timestamps, more than 16 signatures) instead of
+  choosing an interpretation.
+- **Ids with a `.` are refused in Standard Webhooks**, because the signed
+  content is `id.timestamp.body` and such an id could be split in two ways.
+- **Two secrets per source, not a list.** Rotation needs the old and the new
+  one. The gate does not log which matched.
 - **Rate limits are per client address**, checked before the signature, so an
   unsigned flood spends the flooder's budget, not the real sender's.
 - **Commit before acknowledging.** The decision, dedupe keys and outbox entry

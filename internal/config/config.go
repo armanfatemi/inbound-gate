@@ -103,6 +103,8 @@ type Source struct {
 	Kind                  string     `yaml:"kind"`
 	SecretEnv             string     `yaml:"secret_env"`
 	SecretFile            string     `yaml:"secret_file"`
+	PreviousSecretEnv     string     `yaml:"previous_secret_env"`
+	PreviousSecretFile    string     `yaml:"previous_secret_file"`
 	InsecureAllowUnsigned bool       `yaml:"insecure_allow_unsigned"`
 	AllowIPs              []string   `yaml:"allow_ips"`
 	RateLimit             RateLimit  `yaml:"rate_limit"`
@@ -118,7 +120,7 @@ type Source struct {
 		URL string `yaml:"url"`
 	} `yaml:"deliver"`
 
-	// Resolved values.
+	// Resolved values. Secrets are the verification keys, current first.
 	Secrets    [][]byte       `yaml:"-"`
 	AllowNets  []netip.Prefix `yaml:"-"`
 	Sanitize   Sanitize       `yaml:"-"`
@@ -133,6 +135,7 @@ type RateLimit struct {
 
 // Signature describes how a generic source signs its requests.
 type Signature struct {
+	Scheme          string   `yaml:"scheme"`
 	Header          string   `yaml:"header"`
 	Prefix          string   `yaml:"prefix"`
 	Encoding        string   `yaml:"encoding"`
@@ -336,7 +339,8 @@ func (c *Config) applyDefaults() {
 			}
 		}
 		sig := &src.Signature
-		if src.Kind == KindGeneric {
+		if src.Kind == KindGeneric && sig.isHMAC() {
+			sig.Scheme = SchemeHMAC
 			if sig.Encoding == "" {
 				sig.Encoding = "hex"
 			}
@@ -544,6 +548,14 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 	case !src.InsecureAllowUnsigned:
 		errs.add("%s: set secret_env or secret_file so the gate can verify the sender (or set insecure_allow_unsigned: true for local testing)", where)
 	}
+	if prev, err := previousSecret(getenv, src); err != nil {
+		errs.add("%s: %v", where, err)
+	} else if prev != nil && key != nil {
+		if bytes.Equal(prev, key) {
+			errs.add("%s: the previous secret is the same as the current one; set the new secret as current, or remove previous_secret_* when the rotation is done", where)
+		}
+		src.Secrets = append(src.Secrets, prev)
+	}
 
 	for _, a := range src.AllowIPs {
 		pfx, err := parsePrefix(a)
@@ -614,24 +626,15 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 	}
 
 	if src.Kind == KindGeneric {
+		if !src.Signature.isHMAC() {
+			resolveScheme(errs, where, src)
+		}
 		sig := src.Signature
 		if src.Secrets != nil && sig.Header == "" {
 			errs.add("%s: signature.header is required: which header carries the sender's signature?", where)
 		}
-		if sig.Encoding != "hex" && sig.Encoding != "base64" {
-			errs.add("%s: signature.encoding must be hex or base64", where)
-		}
-		if sig.Algorithm != "sha256" && sig.Algorithm != "sha1" && sig.Algorithm != "sha512" {
-			errs.add("%s: signature.algorithm must be sha256, sha512 or sha1", where)
-		}
-		if !strings.Contains(sig.SignedPayload, "{body}") {
-			errs.add("%s: signature.signed_payload must include {body}", where)
-		}
-		if strings.Contains(sig.SignedPayload, "{timestamp}") && sig.TimestampHeader == "" {
-			errs.add("%s: signature.signed_payload uses {timestamp} but timestamp_header is not set", where)
-		}
-		if sig.TimestampHeader != "" && !strings.Contains(sig.SignedPayload, "{timestamp}") {
-			errs.add("%s: signature.timestamp_header is set but signed_payload does not include {timestamp}, so the timestamp is not signed and anyone could change it; add {timestamp} to signed_payload or remove timestamp_header", where)
+		if sig.isHMAC() {
+			validateHMAC(errs, where, sig)
 		}
 		checkLocator(errs, where+": delivery_id", src.DeliveryID, false)
 		checkLocator(errs, where+": event_type", src.EventType, true)
@@ -661,6 +664,25 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 				errs.add("%s: class must be structural or authored", fw)
 			}
 		}
+	}
+}
+
+// validateHMAC checks a signature described key by key.
+func validateHMAC(errs *errList, where string, sig Signature) {
+	if sig.Encoding != "hex" && sig.Encoding != "base64" {
+		errs.add("%s: signature.encoding must be hex or base64", where)
+	}
+	if sig.Algorithm != "sha256" && sig.Algorithm != "sha1" && sig.Algorithm != "sha512" {
+		errs.add("%s: signature.algorithm must be sha256, sha512 or sha1", where)
+	}
+	if !strings.Contains(sig.SignedPayload, "{body}") {
+		errs.add("%s: signature.signed_payload must include {body}", where)
+	}
+	if strings.Contains(sig.SignedPayload, "{timestamp}") && sig.TimestampHeader == "" {
+		errs.add("%s: signature.signed_payload uses {timestamp} but timestamp_header is not set", where)
+	}
+	if sig.TimestampHeader != "" && !strings.Contains(sig.SignedPayload, "{timestamp}") {
+		errs.add("%s: signature.timestamp_header is set but signed_payload does not include {timestamp}, so the timestamp is not signed and anyone could change it; add {timestamp} to signed_payload or remove timestamp_header", where)
 	}
 }
 

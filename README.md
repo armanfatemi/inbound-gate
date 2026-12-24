@@ -120,10 +120,13 @@ source.
   No external services.
 - **GitHub adapter** for issues, comments, pull requests, reviews, discussions
   and pushes, with trust from `author_association`. A **generic adapter** for
-  any HMAC-signed JSON webhook, mapped with JSON paths.
+  HMAC-signed JSON webhooks, mapped with JSON paths, with presets for Standard
+  Webhooks (OpenAI, GitLab, Svix) and Stripe, and
+  [settings for other providers](docs/config.md#settings-for-common-providers).
 - **Slack adapter** for the Events API: messages, mentions, edits, files and
   link previews, with trust you assign to member, app and workspace ids. See
   [slack.md](docs/slack.md).
+- **Secret rotation** without downtime for every source.
 - **Sanitizer** for HTML comments and hidden elements, invisible,
   bidirectional and tag characters, chat-template tokens, hidden Markdown, and
   optional link defanging. Every change is reported per field.
@@ -182,7 +185,7 @@ make build     # bin/gate, static (CGO_ENABLED=0)
 make test      # all tests
 make race      # with the race detector
 make cover     # coverage of internal/ and envelope/
-make fuzz      # sanitizer fuzz targets
+make fuzz      # fuzz targets (sanitizer, signature headers)
 make attacks   # attack corpus
 make docker    # container image
 make dist      # release archives in dist/ (on a release tag only)

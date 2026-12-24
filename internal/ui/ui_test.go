@@ -30,6 +30,7 @@ const (
 	deliverySecret = "delivery-secret-value-5678"
 	adminToken     = "admin-token-value-9012"
 	detectorToken  = "detector-token-value-3456"
+	previousSecret = "previous-secret-value-7890"
 )
 
 func testConfig(withToken, storeContent bool) string {
@@ -62,9 +63,14 @@ sources:
     kind: generic
     secret_env: GH
     signature: {header: X-Sig}
+    previous_secret_env: OLD_HELPDESK_SECRET
     event_type: {path: type}
     fields:
       - {path: body, class: authored, author_path: from, trust: external}
+  - id: tok
+    kind: generic
+    secret_env: GH
+    signature: {scheme: token, header: X-Tok}
 detectors:
   - name: phrases
     http:
@@ -98,7 +104,7 @@ type harness struct {
 
 func newHarness(t *testing.T, withToken, storeContent bool) *harness {
 	t.Helper()
-	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "ADMIN": adminToken}
+	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "ADMIN": adminToken, "OLD_HELPDESK_SECRET": previousSecret}
 	cfg, err := config.Parse([]byte(testConfig(withToken, storeContent)), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -431,12 +437,12 @@ func TestConfigViewHasNoSecrets(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, "pass-in-url", "query-secret", "Authorization"} {
+	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, "pass-in-url", "query-secret", "Authorization", previousSecret, "OLD_HELPDESK_SECRET", "secret_env"} {
 		if strings.Contains(body, secret) {
 			t.Errorf("config view contains %q", secret)
 		}
 	}
-	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"X-Sig"`} {
+	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("config view missing %s", want)
 		}
