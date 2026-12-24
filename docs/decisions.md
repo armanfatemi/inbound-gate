@@ -120,7 +120,8 @@ Choices the roadmap left to the builder, and the reasons for them.
   guessing at meaning, so the text stays and is reported.
 - **A definition inside a paragraph is text.** CommonMark shows `[WARN]: slow`
   there, so it stays. With a title, as in `[//]: # (note)`, it is still removed,
-  because other renderers hide it.
+  because other renderers hide it. So is one right below a quote or list item,
+  because what ended there may have been a code block and not a paragraph.
 - **Role tokens come from published tokenizer files.** Markers that are also
   ordinary words in brackets (`[ARGS]`, `[EOS]`, `<think>`, `<s>`) are left out.
 - **Links and images are kept by default.** Defanging or removing them breaks
@@ -273,8 +274,9 @@ Choices the roadmap left to the builder, and the reasons for them.
   decisions on saved payloads, which rarely come with valid signatures.
   `--verify` turns the check on.
 - **`gate test --cases` never passes by leaving something out.** No cases, a
-  key without a value, a second YAML document or a missing file is an error,
-  and nothing runs. A rejected request meets no expectation but `action`.
+  key or list item without a value, a header given twice, a second YAML document
+  or a missing file is an error, and nothing runs. A rejected request meets no
+  expectation but `action`.
 - **In a case, `redacted` and `modifications` are the whole set.** With a
   subset, a sanitizer that starts to change more text would go unnoticed. The
   cost is that a gate upgrade can fail a case by reporting a new kind.

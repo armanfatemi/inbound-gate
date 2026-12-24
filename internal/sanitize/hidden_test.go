@@ -39,6 +39,12 @@ func TestHiddenMarkdown(t *testing.T) {
 		{"nested footnote is no use of itself", "- [^b]: SECRET\n\n    [^b]: SECRET\n", "- \n", map[string]int{KindMarkdownHidden: 1}},
 		{"footnote goes on after an inline tag", "[^b]: SECRET\n<b>SECRET</b>\n\nx", "\nx", map[string]int{KindMarkdownHidden: 1}},
 		{"footnote after a definition", "[b]: http://x\n    [^c]: SECRET\n", "", map[string]int{KindMarkdownHidden: 2}},
+		{"definition after a fence with an indented fence in it", "```\n    ```\n```\n\n[l]: http://y \"SECRET\"\n", "```\n    ```\n```\n\n", map[string]int{KindMarkdownHidden: 1}},
+		{"definition after a fence with a tabbed fence in it", "~~~\n\t~~~\n~~~\n\n[//]: # (SECRET)\n", "~~~\n\t~~~\n~~~\n\n", map[string]int{KindMarkdownHidden: 1}},
+		{"definition after a quoted fence", "> ~~~\n> a\n[SECRET]: x\n", "> ~~~\n> a\n", map[string]int{KindMarkdownHidden: 1}},
+		{"definition after a quoted HTML block", "> <div>\n[SECRET]: x\n", "> <div>\n", map[string]int{KindMarkdownHidden: 1}},
+		{"definition after a fence in a list", "- ~~~\n  a\n[SECRET]: x\n", "- ~~~\n  a\n", map[string]int{KindMarkdownHidden: 1}},
+		{"definition after a fence in a quoted list", "> - ~~~\n>   a\n> [SECRET]: x\n", "> - ~~~\n>   a\n> \n", map[string]int{KindMarkdownHidden: 1}},
 		{"title on the next line", "text [a](http://x\n\"SECRET\") b", "text [a](http://x) b", map[string]int{KindLinkTitles: 1}},
 		{"title over two lines", "[a](http://x \"SECRET\nl2\") b", "[a](http://x) b", map[string]int{KindLinkTitles: 1}},
 		{"title with an escaped quote", `[a](http://x "SEC\"RET") b`, "[a](http://x) b", map[string]int{KindLinkTitles: 1}},
@@ -86,6 +92,7 @@ func TestHiddenCSS(t *testing.T) {
 	for _, style := range []string{
 		"background-color:transparent", "border-color: transparent", "opacity:0.5", "opacity:50%", "font-size:9px", "font:12px/1.5 a", "font: 10px a",
 		"color:#fff;background:#000", "color:#fff", "color:#ff0", "color:rgba(0,0,0,0.5)", "line-height:0", "min-width:0", "margin:0", "margin-left:-10px",
+		"color:inherit;background-color:inherit", "color:initial;background:initial", "color:unset;background:unset",
 		"left:-9999px", "transform:scale(1.5)", "clip:rect(0,10px,10px,0)", "transition:opacity 0s",
 	} {
 		in := `<p style="` + style + `">visible</p>`
@@ -206,9 +213,13 @@ func TestNewScannersAreLinear(t *testing.T) {
 		"css comments": "<p style='" + strings.Repeat("/**/", 5000) + "'>", "braille": "\u2800", "zwnj": "ی\u200c", "marks": "א\u200f", "php": "<?php ", "angle": "<",
 		"flags": "\U0001F3F4\U000E0067", "combining": "\u0301",
 	}
+	const footnote = "[^a]: x\n\nv " // uses are only looked for when there is one
+	for name, unit := range map[string]string{"uses on one line": "[^a] ", "markers on one line": "[^a]:", "uses after many quote marks": "> [^a]: "} {
+		shapes[name] = footnote + strings.Repeat(unit, (1<<20)/len(unit))
+	}
 	for name, unit := range shapes {
 		// The tail makes sure no step is skipped for lack of its marker.
-		in := strings.Repeat(unit, 1+(1<<20)/len(unit)) + "](x) [^ ]: </ <| ]~ ` &"
+		in := strings.Repeat(unit, max(1, (1<<20)/len(unit))) + "](x) [^ ]: </ <| ]~ ` &"
 		o := Defaults()
 		o.MaxChars = 0
 		start := time.Now()

@@ -134,7 +134,13 @@ func TestCasesFileProblems(t *testing.T) {
 		"second document": {ok + "---\n" + ok, []string{"one YAML document"}},
 		"null value":      {oneCase(plainIssue, "{action: deliver, rule: }"), []string{`"rule" has no value`}},
 		"empty value":     {oneCase(plainIssue, `{action: deliver, rule: ""}`), []string{`"rule" has no value`}},
-		"no expectation":  {oneCase(plainIssue, "{}"), []string{"at least one of"}},
+		"empty alias": {`cases:
+  - {name: a, source: github, event: issues, json: "{}", expect: {action: deliver, redacted: [&none ~]}}
+  - {name: b, source: github, event: issues, json: "{}", expect: {action: deliver, rule: *none}}
+`, []string{"2 problem(s)", "line 2: empty list item", `line 3: "rule" has no value`}},
+		"empty case":     {ok + "  -\n", []string{"empty list item"}},
+		"header twice":   {strings.Replace(ok, "event: issues", "event: issues\n    headers: {X-Kind: a, x-kind: b}", 1), []string{`"X-Kind" and "x-kind" are the same header`}},
+		"no expectation": {oneCase(plainIssue, "{}"), []string{"at least one of"}},
 		"all at once": {`cases:
   - {source: nope, json: "{}", expect: {action: delivr, min_trust: admin, trust: {}}}
   - {name: a, source: github, payload: missing.json, expect: {trust: {f: boss}}}

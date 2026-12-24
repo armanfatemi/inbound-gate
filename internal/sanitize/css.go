@@ -44,6 +44,10 @@ func hiddenStyle(v string) bool {
 			}
 		}
 	}
+	switch d["color"] {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return false // means another colour for the text than for the background
+	}
 	// Text in the colour of its own background.
 	bg := d["background-color"]
 	if bg == "" {

@@ -82,7 +82,7 @@ func codeRegions(s string) []span {
 				list = false
 			}
 			if top && c.indent <= 3 && !list {
-				shut, _ := fenceEnd(s, end, ch, n)
+				shut, _ := fenceEnd(s, end, ch, n, false)
 				out = append(out, span{i, shut})
 				i, clean = shut, true
 				continue
@@ -90,7 +90,7 @@ func codeRegions(s string) []span {
 			if !top || c.indent <= 3 || list {
 				// In a list or quote. Unless it closes before a line in the
 				// first column, where the container may have ended is unclear.
-				shut, indented := fenceEnd(s, end, ch, n)
+				shut, indented := fenceEnd(s, end, ch, n, true)
 				if !indented {
 					return out
 				}
@@ -131,8 +131,10 @@ func (x *codeCache) regions(s string) []span {
 
 // fenceEnd returns the end of the fence whose content starts at i: after
 // its closing line, or the end of s. indented is true if it has a closing
-// line and every line up to there is indented or blank.
-func fenceEnd(s string, i int, ch byte, n int) (end int, indented bool) {
+// line and every line up to there is indented or blank. A closing line has at
+// most three columns of indentation, or more in a nested fence, where the
+// container's own indentation comes first.
+func fenceEnd(s string, i int, ch byte, n int, nested bool) (end int, indented bool) {
 	indented = true
 	for i < len(s) {
 		end = lineEnd(s, i)
@@ -142,7 +144,7 @@ func fenceEnd(s string, i int, ch byte, n int) (end int, indented bool) {
 		if len(t) == len(line) && strings.TrimSpace(line) != "" {
 			indented = false
 		}
-		if k := len(line) - len(t); (k <= 3 || indented) && fenceCloses(t, ch, n) {
+		if (leadingColumns(line, 0) <= 3 || (nested && indented)) && fenceCloses(t, ch, n) {
 			return i, indented
 		}
 	}
@@ -324,10 +326,10 @@ type definition struct {
 func definitions(s string, code []span) []definition {
 	var out []definition
 	in := regionIndex{spans: code}
-	para := false // the previous line is paragraph text
-	list := false // a list may be open, so indentation is not code
-	def := false  // the previous line ended a definition; the same applies
-	quotes := 0
+	para := false          // the previous line is paragraph text
+	list := false          // a list may be open, so indentation is not code
+	def := false           // the previous line ended a definition; the same applies
+	quotes, column := 0, 0 // of the previous line's content
 	for i := 0; i < len(s); {
 		end := lineEnd(s, i)
 		if in.contains(i) && in.spans[in.k].end >= end {
@@ -343,10 +345,13 @@ func definitions(s string, code []span) []definition {
 			i = end
 			continue
 		}
-		if c.marker || c.quotes > quotes {
+		// Where a quote or list item may have ended, what looks like a lazy
+		// line of its paragraph can also follow a fence or HTML block in it.
+		col := c.content + 3*strings.Count(line[:c.content], "\t")
+		if c.marker || c.quotes != quotes || (list && col < column) {
 			para = false
 		}
-		quotes = c.quotes
+		quotes, column = c.quotes, col
 		if c.marker {
 			list = true
 		} else if c.indent == 0 && !para {
@@ -610,6 +615,9 @@ func footnoteUses(s string, defs []definition) map[string]bool {
 			return
 		}
 		runs, r := backtickRuns(p), 0
+		// The line p[i] is on, where its content starts, and how far line
+		// breaks were looked for: once each, so long lines stay cheap.
+		line, content, looked := 0, parseContainer(p[:lineEnd(p, 0)]).content, 0
 		for i := 0; i < len(p); i++ {
 			switch p[i] {
 			case '\\':
@@ -633,8 +641,12 @@ func footnoteUses(s string, defs []definition) map[string]bool {
 					continue
 				}
 				if k := strings.IndexAny(p[i:min(len(p), i+4*maxLabel)], "] \t\n"); k > 2 && p[i+k] == ']' {
-					line := lineStart(p, i)
-					if strings.HasPrefix(p[i+k:], "]:") && parseContainer(p[line:lineEnd(p, i)]).content == i-line {
+					if nl := strings.LastIndexByte(p[looked:i], '\n'); nl >= 0 {
+						line = looked + nl + 1
+						content = parseContainer(p[line:lineEnd(p, line)]).content
+					}
+					looked = i
+					if strings.HasPrefix(p[i+k:], "]:") && content == i-line {
 						continue // a definition nested in another
 					}
 					used[normLabel(p[i+1:i+k])] = true
