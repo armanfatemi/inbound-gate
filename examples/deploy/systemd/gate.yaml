@@ -1,4 +1,4 @@
-# /etc/gate/gate.yaml, for gate.service. Every key here also works with v0.1.1.
+# /etc/gate/gate.yaml, for gate.service. Every key here also works with v0.1.2.
 server:
   listen: "127.0.0.1:8080"              # the reverse proxy runs on this machine
   admin_listen: "127.0.0.1:9090"

@@ -1093,7 +1093,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      # The commit of the gate you run. --cases is newer than v0.1.1.
+      # The commit of the gate you run. --cases is newer than v0.1.2.
       - run: go install github.com/armanfatemi/inbound-gate/cmd/gate@FULL_COMMIT_SHA
       - run: gate test --config gate.yaml --cases gate-tests.yaml
 ```

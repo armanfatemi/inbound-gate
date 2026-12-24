@@ -111,7 +111,7 @@ checks on the event that started the run:
 Without a config it delivers only events whose every author is a collaborator
 or higher and that hide nothing. Read [docs/github-actions.md](docs/github-actions.md)
 first: it covers permissions, pull requests from forks, and what this does not
-stop. The action is newer than v0.1.1, so for now it builds the gate from
+stop. The action is newer than v0.1.2, so for now it builds the gate from
 source.
 
 ## Features
@@ -219,7 +219,7 @@ To publish a release, see [docs/releasing.md](docs/releasing.md).
 
 ## Status
 
-v0.1.1. Webhooks only. Gating MCP tool results and other agent inputs is
+v0.1.2. Webhooks only. Gating MCP tool results and other agent inputs is
 not part of this release. See [ROADMAP.md](ROADMAP.md).
 
 ## Licence
