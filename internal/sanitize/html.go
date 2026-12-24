@@ -2,6 +2,7 @@ package sanitize
 
 import (
 	"bytes"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -64,7 +65,7 @@ func cleanHTML(s string, o Options, c counts) string {
 	if o.Markdown {
 		code = o.code.regions(s)
 	}
-	s = removeElements(s, code, c)
+	s = removeElements(s, o.Markdown, code, c)
 	if shielded {
 		s = strings.ReplaceAll(s, shield, "?")
 	}
@@ -177,9 +178,10 @@ func removeComments(s string, c counts) string {
 // elements, hidden elements with their content, comments the tokenizer
 // finds (bogus comments such as "<!x>" and "</ x>", and doctypes), event
 // handler attributes and script URLs. Text and kept tags are copied
-// byte for byte. A tag left unfinished at the end of s is kept as text:
-// Markdown renderers show "if x<y then" as written.
-func removeElements(s string, code []span, c counts) string {
+// byte for byte. A tag left unfinished at the end of s is kept as text,
+// because Markdown renderers show "if x<y then" as written, except where
+// they do not (see cutUnfinished).
+func removeElements(s string, markdown bool, code []span, c counts) string {
 	if !strings.Contains(s, "<") {
 		return s
 	}
@@ -196,7 +198,11 @@ func removeElements(s string, code []span, c counts) string {
 		start := pos
 		if tt == html.ErrorToken {
 			if skip == "" && start < len(s) {
-				b.WriteString(s[start:])
+				rest := s[start:]
+				if markdown {
+					rest = cutUnfinished(s, start, code, c)
+				}
+				b.WriteString(rest)
 			}
 			return b.String()
 		}
@@ -301,6 +307,86 @@ func removeElements(s string, code []span, c counts) string {
 			b.WriteString(">")
 		}
 	}
+}
+
+// cutUnfinished returns s[start:], which starts with a tag that never ends,
+// without the words in such tags inside HTML blocks. A renderer passes the
+// block on as it is, and the browser takes "<b and these words" for a tag up
+// to the end of the block, or beyond it when a quote is open. An unfinished
+// tag without words is kept: it hides nothing, and the length limit can make
+// one.
+func cutUnfinished(s string, start int, code []span, c counts) string {
+	in := regionIndex{spans: code}
+	i := lineStart(s, start)
+	for i > 0 && !blankLine(s[lineStart(s, i-1):i]) {
+		i = lineStart(s, i-1)
+	}
+	var b strings.Builder
+	last := start
+	block, first := false, true // in an HTML block; at the first line of a paragraph
+	for i < len(s) {
+		end := lineEnd(s, i)
+		line := s[i:end]
+		if blankLine(line) {
+			block, first, i = false, true, end
+			continue
+		}
+		ct := parseContainer(line)
+		text := line[ct.content:]
+		if !in.contains(i) && ct.indent < 4 && (reHTMLBlock.MatchString(text) || (first && reLoneTag.MatchString(text))) {
+			block = true
+		}
+		first = false
+		at := -1
+		if block {
+			for k := max(i, last); k < end; k++ {
+				if s[k] == '<' && reOpenTag.MatchString(s[k:min(len(s), k+2)]) && !in.contains(k) {
+					at = k
+					break
+				}
+			}
+		}
+		if at < 0 {
+			i = end
+			continue
+		}
+		stop := end
+		for stop < len(s) && !blankLine(s[stop:lineEnd(s, stop)]) {
+			stop = lineEnd(s, stop)
+		}
+		if html.NewTokenizer(strings.NewReader(s[at:stop]+">")).Next() == html.ErrorToken {
+			stop = len(s) // a quote is open
+		}
+		if tagWords(s[at:stop]) {
+			c.add(KindHiddenHTML, 1)
+			b.WriteString(s[last:at])
+			if stop < len(s) {
+				b.WriteByte('\n')
+			}
+			last = stop
+		}
+		block, first, i = false, true, stop
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// reLoneTag matches a line that holds one complete tag and nothing else,
+// which starts an HTML block whatever the element.
+var reLoneTag = regexp.MustCompile(`^</?[A-Za-z][^<>]*>\s*$`)
+
+func blankLine(line string) bool { return blank(line[parseContainer(line).content:]) }
+
+// tagWords reports whether an unfinished tag holds words that are neither
+// its name nor attributes.
+func tagWords(tag string) bool {
+	for i, w := range strings.Fields(tag) {
+		w = strings.ToLower(strings.Trim(w, `/"'>`))
+		if i > 0 && w != "" && !strings.Contains(w, "=") && !booleanAttrs[w] {
+			return true
+		}
+	}
+	return false
 }
 
 // fallbackLimit returns where the content of a fallback element that opens

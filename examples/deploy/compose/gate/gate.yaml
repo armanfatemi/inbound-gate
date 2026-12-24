@@ -1,4 +1,4 @@
-# For compose.yaml. Every key here also works with v0.1.1.
+# For compose.yaml. Every key here also works with v0.1.2.
 server:
   listen: ":8080"
   # Only the monitoring network. The agent and Caddy cannot connect to it.

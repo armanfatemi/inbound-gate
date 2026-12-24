@@ -210,7 +210,7 @@ comment of their own that a rule delivers, as in the example config.
   checksums come from the same release, so this catches a damaged download, not
   a compromised release. `gh attestation verify` checks where a release was
   built.
-- **v0.1.0 and v0.1.1 have no `gate check`.** Asking for it fails with a message saying so.
+- **v0.1.x releases have no `gate check`.** Asking for it fails with a message saying so.
   Until a later release is out, pin a commit and let the action build it.
 
 ## Without the action

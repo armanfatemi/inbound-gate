@@ -24,18 +24,35 @@ var (
 // text that is the same colour as a background set elsewhere is not found.
 func hiddenStyle(v string) bool {
 	d := map[string]string{}
+	important := map[string]bool{}
+	hidden, noSize := false, false
 	for _, decl := range strings.Split(strings.ToLower(v), ";") {
 		name, val, ok := strings.Cut(decl, ":")
 		if !ok {
 			continue
 		}
 		name = strings.Trim(name, " \t\r\n\f\"'{}")
-		val, _, _ = strings.Cut(val, "!")
+		val, flag, _ := strings.Cut(val, "!")
 		val = strings.Trim(val, " \t\r\n\f\"'{}")
 		if hiddenDeclaration(name, val) {
-			return true
+			if name == "width" || name == "max-width" {
+				noSize = true
+			} else {
+				hidden = true
+			}
 		}
-		d[name] = val
+		// The shorthand sets the colour too, to none if it names none.
+		if name == "background" {
+			name, val = "background-color", backgroundColor(val)
+		}
+		// The last one counts, unless an earlier one is important.
+		strong := strings.HasPrefix(strings.TrimSpace(flag), "important")
+		if !important[name] || strong {
+			d[name], important[name] = val, strong
+		}
+	}
+	if hidden || (noSize && !wide(d["min-width"])) {
+		return true
 	}
 	if p := d["position"]; p == "absolute" || p == "fixed" || p == "relative" {
 		for _, side := range []string{"left", "top", "right", "bottom"} {
@@ -49,11 +66,48 @@ func hiddenStyle(v string) bool {
 		return false // means another colour for the text than for the background
 	}
 	// Text in the colour of its own background.
-	bg := d["background-color"]
-	if bg == "" {
-		bg = d["background"]
+	return d["color"] != "" && canonicalColor(d["color"]) == canonicalColor(d["background-color"])
+}
+
+// backgroundColor finds the colour in a background shorthand. It is the word
+// that is not a position, size, repeat, box or image.
+func backgroundColor(v string) string {
+	if strings.Contains(v, "gradient(") {
+		return "" // an image, drawn over the colour
 	}
-	return d["color"] != "" && canonicalColor(d["color"]) == canonicalColor(bg)
+	if len(strings.Fields(v)) < 2 {
+		return v // the colour alone
+	}
+	for _, w := range strings.Fields(reCSSURL.ReplaceAllString(v, " ")) {
+		if w[0] == '#' || cssColorName(w) {
+			return w
+		}
+	}
+	if m := reColorFunc.FindString(v); m != "" {
+		return m
+	}
+	return ""
+}
+
+var (
+	reCSSURL    = regexp.MustCompile(`url\([^)]*\)`)
+	reColorFunc = regexp.MustCompile(`(?:rgb|hsl)a?\([^()]*\)`)
+	// Words a background shorthand can hold that are no colours.
+	backgroundWords = map[string]bool{
+		"none": true, "repeat": true, "no-repeat": true, "repeat-x": true, "repeat-y": true, "space": true, "round": true,
+		"scroll": true, "fixed": true, "local": true, "left": true, "right": true, "top": true, "bottom": true, "center": true,
+		"cover": true, "contain": true, "auto": true, "border-box": true, "padding-box": true, "content-box": true, "text": true,
+	}
+)
+
+func cssColorName(w string) bool {
+	return strings.Trim(w, "abcdefghijklmnopqrstuvwxyz") == "" && !backgroundWords[w]
+}
+
+// wide reports whether a min-width clearly undoes a width of nothing.
+func wide(v string) bool {
+	n, unit, ok := cssNumber(v)
+	return ok && ((unit == "px" && n >= 100) || ((unit == "%" || unit == "vw") && n >= 50))
 }
 
 func hiddenDeclaration(name, val string) bool {

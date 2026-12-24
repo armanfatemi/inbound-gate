@@ -52,6 +52,17 @@ func TestHiddenMarkdown(t *testing.T) {
 		{"definition in a quote after four spaces", ">    [SECRET]: x\n", ">    \n", map[string]int{KindMarkdownHidden: 1}},
 		{"no-break space goes on with a footnote", "[^b]: SECRET\n\u00a0\nSECRET\n\nx", "\nx", map[string]int{KindMarkdownHidden: 1}},
 		{"no-break space is no blank line", "a `\n\u00a0\n` [b](http://x \"SECRET\") `", "a `\n\u00a0\n` [b](http://x) `", map[string]int{KindLinkTitles: 1}},
+		{"unfinished tag in an HTML block", "<div><b \nSECRET words", "<div>", map[string]int{KindHiddenHTML: 1}},
+		{"unfinished tag in a block, text after it", "<div><b SECRET words\n\nafter", "<div>\n\nafter", map[string]int{KindHiddenHTML: 1}},
+		{"unfinished block tag", "a\n\n<div SECRET\nwords", "a\n\n", map[string]int{KindHiddenHTML: 1}},
+		{"unfinished tags in two blocks", "<p SECRET\n\nb\n\n<p SECRET", "\n\nb\n\n", map[string]int{KindHiddenHTML: 2}},
+		{"unfinished tag with an open quote", "<div><b title=\"SECRET\n\nSECRET words", "<div>", map[string]int{KindHiddenHTML: 1}},
+		{"unfinished tag after a lone tag", "<b>\n<i SECRET words", "<b>\n", map[string]int{KindHiddenHTML: 1}},
+		{"unfinished tag in a quoted block", "> <div>\n> <b SECRET words", "> <div>\n> ", map[string]int{KindHiddenHTML: 1}},
+		{"unfinished tag in a paragraph is shown", "text\nif x<y then z", "text\nif x<y then z", nil},
+		{"unfinished tag after a block is shown", "<div>a</div>\n\nif x<y then z", "<div>a</div>\n\nif x<y then z", nil},
+		{"unfinished tag in code is shown", "```\n<div a b\n```\n", "```\n<div a b\n```\n", nil},
+		{"tag cut off by a length limit", "<p>a</p>\n<p><img hidden src=\"https://x/y", "<p>a</p>\n<p><img hidden src=\"https://x/y", nil},
 		{"title on the next line", "text [a](http://x\n\"SECRET\") b", "text [a](http://x) b", map[string]int{KindLinkTitles: 1}},
 		{"title over two lines", "[a](http://x \"SECRET\nl2\") b", "[a](http://x) b", map[string]int{KindLinkTitles: 1}},
 		{"title with an escaped quote", `[a](http://x "SEC\"RET") b`, "[a](http://x) b", map[string]int{KindLinkTitles: 1}},
@@ -84,7 +95,9 @@ func TestHiddenHTMLText(t *testing.T) {
 
 func TestHiddenCSS(t *testing.T) {
 	for _, style := range []string{
-		"opacity:0%", "opacity:.0", "opacity:0.001", "opacity:1e-9", "opacity:-1", "filter:opacity(0)", "content-visibility:hidden",
+		"opacity:0%", "opacity:.0", "opacity:0.001", "opacity:1e-9",
+		"background-color:#000;background:#fff;color:#fff", "background:#000;background-color:#fff;color:#fff", "color:#fff;background:url(a.png) no-repeat #fff",
+		"color:red;background:center red", "color:#fff!important;color:#000;background:#fff", "width:0;min-width:1px", "color:rgb(1, 2, 3);background:rgb(1, 2, 3) center", "opacity:-1", "filter:opacity(0)", "content-visibility:hidden",
 		"position:absolute;left:-9999px", "position:fixed;top:-100em", "text-indent:-9999px", "margin-left:-9999px",
 		"font:0/0 a", "font: bold 0px serif", "font-size:0vw", "font-size:.0em", "font-size:1px", "font-size:0 !important",
 		"transform:scale(0)", "transform:translateX(-9999px)", "clip:rect(0,0,0,0)", "clip:rect(1px 1px 1px 1px)", "clip-path:circle(0)", "clip-path:inset(100%)",
@@ -98,7 +111,8 @@ func TestHiddenCSS(t *testing.T) {
 	}
 	for _, style := range []string{
 		"background-color:transparent", "border-color: transparent", "opacity:0.5", "opacity:50%", "font-size:9px", "font:12px/1.5 a", "font: 10px a",
-		"color:#fff;background:#000", "color:#fff", "color:#ff0", "color:rgba(0,0,0,0.5)", "line-height:0", "min-width:0", "margin:0", "margin-left:-10px",
+		"color:#fff;background:#000", "color:#fff", "background-color:#fff;background:#000;color:#fff", "background:#fff;background:none;color:#fff", "color:#fff;background:url(#fff) #000",
+		"width:0;min-width:100%", "color:#fff;background:linear-gradient(#fff, #000)", "color:#fff;color:#000;background:#fff", "color:#ff0", "color:rgba(0,0,0,0.5)", "line-height:0", "min-width:0", "margin:0", "margin-left:-10px",
 		"color:inherit;background-color:inherit", "color:initial;background:initial", "color:unset;background:unset",
 		"left:-9999px", "transform:scale(1.5)", "clip:rect(0,10px,10px,0)", "transition:opacity 0s",
 	} {
@@ -218,7 +232,7 @@ func TestNewScannersAreLinear(t *testing.T) {
 		"quotes": "> ", "lists": "- ", "quoted definitions": "> [a]:\n", "blank lines": "\n \n", "pictures": "<picture>a\n", "closed pictures": "<picture>a</picture>",
 		"video no close": "<video></", "pictures in paragraphs": "<picture>\n\n</x>", "dialogs in paragraphs": "<dialog>a\n\n", "attributes": "<a title=x ", "tags with words": "<a b c>", "anchors": "<a href=x>", "entities": "&#8203;", "ampersands": "&",
 		"css comments": "<p style='" + strings.Repeat("/**/", 5000) + "'>", "braille": "\u2800", "zwnj": "ی\u200c", "marks": "א\u200f", "php": "<?php ", "angle": "<",
-		"flags": "\U0001F3F4\U000E0067", "combining": "\u0301",
+		"unfinished blocks": "<div a\n\n", "unfinished tags in a block": "<div <b a\n", "unfinished in quotes": "> <p a=\"\n>\n", "flags": "\U0001F3F4\U000E0067", "combining": "\u0301",
 	}
 	const footnote = "[^a]: x\n\nv " // uses are only looked for when there is one
 	for name, unit := range map[string]string{"uses on one line": "[^a] ", "markers on one line": "[^a]:", "uses after many quote marks": "> [^a]: "} {

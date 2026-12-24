@@ -34,13 +34,13 @@ Keep these private:
 To use the admin listener yourself, tunnel to it: `ssh -L 9090:127.0.0.1:9090
 <host>` or `kubectl port-forward`.
 
-## v0.1.1 and newer
+## v0.1.2 and newer
 
-The image tag in the examples is `0.1.1`, the latest release. Their configs and
+The image tag in the examples is `0.1.2`, the latest release. Their configs and
 the hardening work with it. These things need the next release, or a build from
 `main`:
 
-| | With v0.1.1 |
+| | With v0.1.2 |
 |---|---|
 | [Reloading](config.md#reloading) | **`SIGHUP` stops the gate.** Restart it instead, and delete the `ExecReload` lines from the systemd unit. |
 | `previous_secret_file`, and `previous_secret_env` for sources | Rejected as unknown keys. Only `deliver.previous_secret_env` exists. |
@@ -49,7 +49,7 @@ the hardening work with it. These things need the next release, or a build from
 | Quarantine retention and alerts, the web UI | Rejected as unknown keys. |
 | Alerts `GateConfigReloadFailed`, `GateQuarantineAlertFailed`, `GateQuarantineWaiting` | Never fire: their metrics do not exist. |
 
-`secret_file` for `deliver` and for sources is in v0.1.1. To build from `main`:
+`secret_file` for `deliver` and for sources is in v0.1.2. To build from `main`:
 
 ```sh
 docker build -t inbound-gate:main .      # Compose: export GATE_IMAGE=inbound-gate:main
@@ -90,7 +90,7 @@ To change the config, edit it, check it, then reload:
 
 ```sh
 docker compose exec gate gate validate --config /etc/gate/gate.yaml
-docker compose kill -s HUP gate        # not with v0.1.1: it stops, and stays stopped
+docker compose kill -s HUP gate        # not with v0.1.2: it stops, and stays stopped
 ```
 
 Quarantine commands work the same way:
@@ -139,7 +139,7 @@ curl -X POST -H "Authorization: Bearer $GATE_ADMIN_TOKEN" http://127.0.0.1:9090/
 sha256sum gate.yaml       # its first 12 digits are the config_sha256 in the answer
 ```
 
-If the hash is still the old one, wait and repeat. With v0.1.1, or to change
+If the hash is still the old one, wait and repeat. With v0.1.2, or to change
 the admin token, use `kubectl -n inbound-gate rollout restart statefulset/gate`.
 If a rollout is stuck because the pod cannot start, fix the config, apply, and
 delete the pod.
@@ -162,7 +162,7 @@ sudo systemctl enable --now gate
 
 The gate can read its config but not change it, and can write only
 `/var/lib/gate`. `systemctl reload gate` checks the file, then sends `SIGHUP`;
-with v0.1.1, delete the `ExecReload` lines. `systemd-analyze security gate`
+with v0.1.2, delete the `ExecReload` lines. `systemd-analyze security gate`
 shows what the unit still allows.
 
 Both listeners are on `127.0.0.1`, so you need a reverse proxy on the same
