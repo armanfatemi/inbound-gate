@@ -104,6 +104,33 @@ expose it to the internet.
 The audit log records decisions and hashes, not payload text, unless you set
 `audit.include_content`.
 
+## Quarantine alerts and retention
+
+Alerts (`quarantine.notify`, off by default) send metadata about held events to
+an address you choose, which may be a third party such as Slack.
+
+- **No authored text is sent**, and neither are structural values. What is sent
+  is listed in [config.md](config.md#alerts). The reason for a failed delivery
+  or a failed rule is rewritten, because the recorded one can contain your
+  agent's URL or a value from the event.
+- **Some values can be influenced by the sender**, chiefly the event type of a
+  generic source. They are shortened to one line of printable characters. In
+  Slack messages they are also escaped and put in code spans, so they cannot
+  mention a channel, become a link or add formatting. If an AI agent reads your
+  alerts, it must treat them as data too.
+- **The target URL is a secret.** It comes from the environment or a file, and
+  is left out of logs, errors, metrics, the UI and `gate validate`. Redirects
+  are not followed.
+- **A flood of held events cannot flood you with messages**, but it can bury
+  one that matters among the events that are only counted. Look at the
+  quarantine, not just at the alert.
+
+Without `quarantine.retention`, held events stay in the database, with their
+text and any retained original, until someone acts, and finished ones stay for
+good. Setting it limits that. It also means someone who can send events may
+get one to expire unread, if nobody looks at the quarantine in time; expired
+events are never delivered.
+
 ## The web UI
 
 The UI (`ui.enabled`, off by default) is a page and a JSON API on the

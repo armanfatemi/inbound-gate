@@ -83,6 +83,11 @@ type detectorView struct {
 	OnError   string `json:"on_error"`
 }
 
+type alertView struct {
+	Name   string `json:"name"`
+	Format string `json:"format"`
+}
+
 func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 	cfg := s.opts.Config
 	sources := make([]sourceView, 0, len(cfg.Sources))
@@ -104,6 +109,15 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 		}
 		detectors = append(detectors, v)
 	}
+	// Alert URLs are secrets, so only names and formats are shown.
+	alerts := make([]alertView, 0, len(cfg.Quarantine.Notify.Targets))
+	for _, t := range cfg.Quarantine.Notify.Targets {
+		alerts = append(alerts, alertView{Name: t.Name, Format: t.Format})
+	}
+	retention := ""
+	if cfg.Quarantine.Retention > 0 {
+		retention = shortDuration(cfg.Quarantine.Retention.D())
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sources":   sources,
 		"policy":    map[string]any{"default": cfg.Policy.Default, "rules": rules},
@@ -120,6 +134,10 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 			"max_body_bytes":  cfg.Server.MaxBodyBytes,
 			"trusted_proxies": nonNil(cfg.Server.TrustedProxies),
 			"admin_token":     cfg.Server.AdminToken != "",
+		},
+		"quarantine": map[string]any{
+			"retention": retention,
+			"alerts":    alerts,
 		},
 		"storage": map[string]any{"dedupe_window": shortDuration(cfg.Storage.DedupeWindow.D())},
 		"audit":   map[string]any{"stdout": *cfg.Audit.Stdout, "file": cfg.Audit.File != "", "include_content": cfg.Audit.IncludeContent},

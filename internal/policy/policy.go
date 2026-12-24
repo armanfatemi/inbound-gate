@@ -65,6 +65,11 @@ func HiddenKind(kind string) bool {
 	return false
 }
 
+// ErrorReason starts the reason of a decision made because a rule failed to
+// evaluate. What follows can quote the value the rule failed on, including
+// authored text.
+const ErrorReason = "policy error: "
+
 type rule struct {
 	name   string
 	prg    cel.Program // nil means always matches
@@ -184,11 +189,11 @@ func (e *Engine) Decide(in Input) Decision {
 		if r.prg != nil {
 			out, _, err := r.prg.Eval(act)
 			if err != nil {
-				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: "policy error: " + err.Error()}
+				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: ErrorReason + err.Error()}
 			}
 			b, ok := out.Value().(bool)
 			if !ok {
-				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: fmt.Sprintf("policy error: when gave %v, not true or false", out.Value())}
+				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: ErrorReason + fmt.Sprintf("when gave %v, not true or false", out.Value())}
 			}
 			if !b {
 				continue

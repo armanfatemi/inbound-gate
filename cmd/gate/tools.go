@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,11 +17,9 @@ import (
 	"time"
 
 	"github.com/armanfatemi/inbound-gate/envelope"
-	"github.com/armanfatemi/inbound-gate/internal/audit"
 	"github.com/armanfatemi/inbound-gate/internal/auth"
 	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/gate"
-	"github.com/armanfatemi/inbound-gate/internal/history"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
 
@@ -56,6 +53,12 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) err
 			when = "(always)"
 		}
 		fmt.Fprintf(stdout, "  %-24s %-10s %s\n", r.Name, r.Action, when)
+	}
+	if keep := cfg.Quarantine.Retention.D(); keep > 0 {
+		fmt.Fprintf(stdout, "Retention: held events expire after %s\n", keep)
+	}
+	for _, t := range cfg.Quarantine.Notify.Targets {
+		fmt.Fprintf(stdout, "Alerts:    %s (%s), at most one message per %s\n", t.Name, t.Format, cfg.Quarantine.Notify.Interval.D())
 	}
 	if cfg.UI.Enabled {
 		access := "read-only, local only"
@@ -237,129 +240,6 @@ func readHeaders(path string, h http.Header) error {
 		h.Set(strings.TrimSpace(k), strings.TrimSpace(v))
 	}
 	return sc.Err()
-}
-
-func cmdQuarantine(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := newFlags("quarantine", stderr, `Work with held events. Reads the database named in the config; the server may be running.
-
-Usage:
-  gate quarantine list [--status held|released|dropped|all]
-  gate quarantine show <envelope id>
-  gate quarantine release <envelope id>
-  gate quarantine drop <envelope id>`)
-	cfgPath := configFlag(fs)
-	status := fs.String("status", "held", "for list: held, released, dropped or all")
-	limit := fs.Int("limit", 50, "for list: how many to show")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() == 0 {
-		fs.Usage()
-		return fmt.Errorf("%w: missing subcommand", errUsage)
-	}
-	cfg, err := config.Load(*cfgPath)
-	if err != nil {
-		return err
-	}
-	st, err := store.Open(cfg.Storage.Path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close() }()
-
-	sub, rest := fs.Arg(0), fs.Args()[1:]
-	needID := func() (string, error) {
-		if len(rest) != 1 {
-			return "", fmt.Errorf("%w: %s needs one envelope id", errUsage, sub)
-		}
-		return rest[0], nil
-	}
-	switch sub {
-	case "list":
-		s := *status
-		if s == "all" {
-			s = ""
-		}
-		items, err := st.ListQuarantine(ctx, s, *limit)
-		if err != nil {
-			return err
-		}
-		if len(items) == 0 {
-			fmt.Fprintf(stdout, "No %s events.\n", *status)
-			return nil
-		}
-		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "ENVELOPE ID\tSTATUS\tSOURCE\tEVENT\tHELD SINCE\tREASON")
-		for _, q := range items {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", q.EnvelopeID, q.Status, q.SourceID, q.EventType, q.CreatedAt.Local().Format(time.DateTime), q.Reason)
-		}
-		return tw.Flush()
-	case "show":
-		id, err := needID()
-		if err != nil {
-			return err
-		}
-		q, err := st.GetQuarantine(ctx, id)
-		if err != nil {
-			return friendlyStoreErr(err, id)
-		}
-		fmt.Fprintf(stdout, "status: %s\nreason: %s\nheld since: %s\n\n", q.Status, q.Reason, q.CreatedAt.Local().Format(time.DateTime))
-		var pretty bytes.Buffer
-		if json.Indent(&pretty, q.Envelope, "", "  ") == nil {
-			fmt.Fprintln(stdout, pretty.String())
-		}
-		if len(q.Original) > 0 {
-			fmt.Fprintf(stdout, "\noriginal body retained: %d bytes\n", len(q.Original))
-		}
-		return nil
-	case "release", "drop":
-		id, err := needID()
-		if err != nil {
-			return err
-		}
-		// With the UI on, record the action in its event history too.
-		logger := audit.New(false)
-		if cfg.UI.Enabled {
-			hist, err := history.Open(ctx, st.DB(), history.Options{Retention: cfg.UI.Retention.D(), MaxEvents: cfg.UI.MaxEvents, StoreContent: *cfg.UI.StoreContent})
-			if err != nil {
-				return err
-			}
-			logger.AddSink(func(r audit.Record) { _ = hist.Write(ctx, r) })
-		}
-		g, err := gate.New(cfg, st, gate.Options{Audit: logger})
-		if err != nil {
-			return err
-		}
-		by := "cli"
-		if u := os.Getenv("USER"); u != "" {
-			by = "cli:" + u
-		}
-		if sub == "release" {
-			err = g.Release(ctx, id, by)
-		} else {
-			err = g.Drop(ctx, id, by)
-		}
-		if err != nil {
-			return friendlyStoreErr(err, id)
-		}
-		if sub == "release" {
-			fmt.Fprintf(stdout, "Released %s; a running gate will deliver it within a second.\n", id)
-		} else {
-			fmt.Fprintf(stdout, "Dropped %s.\n", id)
-		}
-		return nil
-	}
-	return fmt.Errorf("%w: unknown subcommand %q (list, show, release, drop)", errUsage, sub)
-}
-
-func friendlyStoreErr(err error, id string) error {
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return fmt.Errorf("no quarantined event %s", id)
-	case errors.Is(err, store.ErrNotHeld):
-		return fmt.Errorf("%s was already released or dropped", id)
-	}
-	return err
 }
 
 func cmdSend(ctx context.Context, args []string, stdout, stderr io.Writer) error {

@@ -218,7 +218,11 @@ func (g *Gate) serveShow(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"item": q, "envelope": json.RawMessage(q.Envelope)})
+	var env json.RawMessage // null once the stored text was deleted
+	if len(q.Envelope) > 0 {
+		env = q.Envelope
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": q, "envelope": env})
 }
 
 func (g *Gate) serveRelease(w http.ResponseWriter, r *http.Request) {
@@ -242,7 +246,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no quarantined event with that id"})
 	case errors.Is(err, store.ErrNotHeld):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "event was already released or dropped"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "event was already released or dropped, or has expired"})
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}

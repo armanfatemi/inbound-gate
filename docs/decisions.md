@@ -89,6 +89,28 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **The quarantine CLI opens the database directly**, so it works whether or
   not the server is running and needs no token. Anyone who can read the
   database file can already read everything in it.
+- **Expiry is off by default.** Turning it on deletes text, and an upgrade
+  should not do that by itself. It is one setting for held and finished events,
+  because the reason is the same: text nobody will read again should not stay.
+- **Expired is its own status, not a drop.** A drop is a person's decision; an
+  expired event is one nobody looked at, and that should be visible. One SQL
+  statement checks that the event is still held and expires it, so it cannot
+  also be released.
+- **Alerts are counted in memory, one summary per target.** Adding an event
+  updates a counter, so a flood costs neither memory nor messages and nothing
+  waits. The price is that a crash loses an unsent alert; the quarantine and
+  its metrics are the durable record.
+- **Alerts describe failures in fixed words.** Recorded reasons can contain
+  the agent's URL (from Go's HTTP errors) or a value a rule failed on, so a
+  third party gets a rewritten reason instead. Errors about the alert target
+  itself are also reduced to fixed words, because its URL is a secret.
+- **Json alerts need their own secret.** With an HMAC, whoever can verify can
+  also sign. An alert receiver holding the delivery secret could send your
+  agent forged envelopes.
+- **Bulk release and drop preview first.** A filter can match more than its
+  author expects, so it needs `--yes`. Ids are already explicit and act at
+  once, as they did before filters existed. An empty filter value is an error,
+  because an unset shell variable would otherwise match everything.
 - **`gate test` skips signature checks by default.** It is for checking
   decisions on saved payloads, which rarely come with valid signatures.
   `--verify` turns the check on.
@@ -101,4 +123,9 @@ Choices the roadmap left to the builder, and the reasons for them.
 
 `gate_requests_total{source,outcome}`, `gate_decisions_total{source,action,rule}`,
 `gate_request_duration_seconds{source}`, `gate_delivery_attempts_total{result}`,
-`gate_outbox_depth`, `gate_detector_duration_seconds{detector,result}`.
+`gate_outbox_depth`, `gate_detector_duration_seconds{detector,result}`,
+`gate_quarantine_held`, `gate_quarantine_oldest_age_seconds`,
+`gate_notifications_total{target,result}`.
+
+The two quarantine gauges are read from the database on each scrape, so they
+include changes made by the CLI.

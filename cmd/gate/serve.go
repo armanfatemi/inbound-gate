@@ -19,6 +19,7 @@ import (
 	"github.com/armanfatemi/inbound-gate/internal/deliver"
 	"github.com/armanfatemi/inbound-gate/internal/gate"
 	"github.com/armanfatemi/inbound-gate/internal/history"
+	"github.com/armanfatemi/inbound-gate/internal/notify"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 	"github.com/armanfatemi/inbound-gate/internal/ui"
 	"github.com/armanfatemi/inbound-gate/internal/version"
@@ -67,6 +68,10 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	if err != nil {
 		return err
 	}
+	alerts := notify.New(cfg.Quarantine.Notify, metrics, log)
+	if alerts != nil {
+		auditLog.AddSink(alerts.Add)
+	}
 	hist, err := openHistory(ctx, cfg, st, auditLog)
 	if err != nil {
 		return err
@@ -112,12 +117,23 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 		Log:         log,
 		Wake:        g.Wake(),
 	}
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); d.Run(runCtx) }()
 	go func() { defer wg.Done(); prune(runCtx, st, cfg.Storage.DedupeWindow.D(), log) }()
+	go func() { defer wg.Done(); g.RunExpiry(runCtx, log) }()
 	if hist != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); hist.Run(runCtx) }()
+	}
+
+	// Alerts stop last, so that a delivery failing during shutdown is still
+	// reported.
+	stopAlerts := func() {}
+	if alerts != nil {
+		alertCtx, cancelAlerts := context.WithCancel(context.WithoutCancel(ctx))
+		done := make(chan struct{})
+		go func() { defer close(done); alerts.Run(alertCtx) }()
+		stopAlerts = func() { cancelAlerts(); <-done }
 	}
 
 	for _, s := range []struct {
@@ -150,6 +166,15 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	if insecureURL(cfg.Deliver.URL) {
 		log.Warn("deliver.url uses plain http to a non-local host; envelopes are signed but not encrypted in transit", "url", cfg.Deliver.URL)
 	}
+	if keep := cfg.Quarantine.Retention.D(); keep > 0 {
+		log.Info("held events expire", "retention", keep.String())
+	}
+	for _, t := range cfg.Quarantine.Notify.Targets {
+		log.Info("quarantine alerts on", "target", t.Name, "format", t.Format) // never the URL
+		if insecureURL(t.URL) {
+			log.Warn("quarantine alert target uses plain http to a non-local host; alerts, and the URL itself, can be read in transit", "target", t.Name)
+		}
+	}
 	if ready != nil {
 		ready <- [2]string{ln.Addr().String(), adminLn.Addr().String()}
 	}
@@ -167,6 +192,7 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	_ = adminSrv.Shutdown(shutdownCtx)
 	cancel()
 	wg.Wait()
+	stopAlerts()
 	return runErr
 }
 

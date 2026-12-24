@@ -24,6 +24,7 @@ const (
 	StageDeliveryFailed = "delivery_failed" // gave up; moved to quarantine
 	StageReleased       = "released"        // operator released from quarantine
 	StageDropped        = "dropped"         // operator dropped from quarantine
+	StageExpired        = "expired"         // held longer than quarantine.retention; text deleted
 	StageError          = "error"           // internal failure
 )
 
@@ -39,6 +40,7 @@ type Record struct {
 	Action        string                    `json:"action,omitempty"`
 	Rule          string                    `json:"rule,omitempty"`
 	Reason        string                    `json:"reason,omitempty"`
+	MinTrust      string                    `json:"min_trust,omitempty"`
 	HTTPStatus    int                       `json:"http_status,omitempty"`
 	RemoteIP      string                    `json:"remote_ip,omitempty"`
 	ContentSHA256 string                    `json:"content_sha256,omitempty"`

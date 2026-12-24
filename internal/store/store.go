@@ -55,9 +55,12 @@ CREATE TABLE IF NOT EXISTS quarantine (
 	original    BLOB,
 	status      TEXT NOT NULL DEFAULT 'held',
 	created_at  INTEGER NOT NULL,
-	updated_at  INTEGER NOT NULL
+	updated_at  INTEGER NOT NULL,
+	rule        TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS quarantine_status_idx ON quarantine(status, created_at);
+CREATE INDEX IF NOT EXISTS quarantine_updated_idx ON quarantine(status, updated_at);
+CREATE INDEX IF NOT EXISTS quarantine_text_idx ON quarantine(updated_at) WHERE length(envelope) > 0 AND status IN ('released', 'dropped');
 `
 
 // Open opens or creates the database at path. Use ":memory:" in tests.
@@ -82,6 +85,10 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: initialise %s: %w", path, err)
+	}
+	if err := migrate(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: upgrade %s: %w", path, err)
 	}
 	return &Store{db: db}, nil
 }
@@ -123,6 +130,7 @@ type Commit struct {
 	Action      string // deliver, drop or quarantine
 	EnvelopeID  string
 	EventType   string
+	Rule        string // policy rule that decided
 	URL         string // delivery URL
 	Envelope    []byte
 	Reason      string // quarantine reason
@@ -164,9 +172,9 @@ func (s *Store) Commit(ctx context.Context, c Commit) error {
 			c.EnvelopeID, c.Source, c.URL, c.Envelope, now, now)
 	case "quarantine":
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, original, created_at, updated_at)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.EnvelopeID, c.Source, c.EventType, c.URL, c.Reason, c.Envelope, c.Original, now, now)
+			`INSERT INTO quarantine(envelope_id, source_id, event_type, rule, url, reason, envelope, original, created_at, updated_at)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.EnvelopeID, c.Source, c.EventType, c.Rule, c.URL, c.Reason, c.Envelope, c.Original, now, now)
 	case "drop":
 	default:
 		return fmt.Errorf("store: unknown action %q", c.Action)
@@ -260,8 +268,8 @@ func (s *Store) FailToQuarantine(ctx context.Context, id, eventType, reason stri
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, created_at, updated_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, created_at, updated_at, rule)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, `+ruleOf("?6")+`)
 		 ON CONFLICT(envelope_id) DO UPDATE SET
 		   status = 'held', reason = excluded.reason, envelope = excluded.envelope, updated_at = excluded.updated_at`,
 		id, source, eventType, url, reason, env, at.UnixMilli(), at.UnixMilli()); err != nil {
@@ -275,56 +283,6 @@ func (s *Store) OutboxDepth(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM outbox`).Scan(&n)
 	return n, err
-}
-
-// Quarantined is one held event.
-type Quarantined struct {
-	EnvelopeID string    `json:"envelope_id"`
-	SourceID   string    `json:"source_id"`
-	EventType  string    `json:"event_type"`
-	Reason     string    `json:"reason"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	URL        string    `json:"-"`
-	Envelope   []byte    `json:"-"`
-	Original   []byte    `json:"-"`
-}
-
-// Quarantine statuses.
-const (
-	StatusHeld     = "held"
-	StatusReleased = "released"
-	StatusDropped  = "dropped"
-)
-
-// ListQuarantine returns quarantined events with status (all if empty),
-// newest first.
-func (s *Store) ListQuarantine(ctx context.Context, status string, limit int) ([]Quarantined, error) {
-	q := `SELECT envelope_id, source_id, event_type, reason, status, created_at, updated_at FROM quarantine`
-	args := []any{}
-	if status != "" {
-		q += ` WHERE status = ?`
-		args = append(args, status)
-	}
-	q += ` ORDER BY created_at DESC, envelope_id LIMIT ?`
-	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Quarantined
-	for rows.Next() {
-		var r Quarantined
-		var c, u int64
-		if err := rows.Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Reason, &r.Status, &c, &u); err != nil {
-			return nil, err
-		}
-		r.CreatedAt, r.UpdatedAt = time.UnixMilli(c).UTC(), time.UnixMilli(u).UTC()
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // QuarantineCounts returns how many quarantined events have each status.
@@ -351,9 +309,9 @@ func (s *Store) GetQuarantine(ctx context.Context, id string) (*Quarantined, err
 	var r Quarantined
 	var c, u int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT envelope_id, source_id, event_type, reason, status, created_at, updated_at, url, envelope, original
+		`SELECT envelope_id, source_id, event_type, reason, status, created_at, updated_at, rule, url, envelope, original
 		 FROM quarantine WHERE envelope_id = ?`, id).
-		Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Reason, &r.Status, &c, &u, &r.URL, &r.Envelope, &r.Original)
+		Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Reason, &r.Status, &c, &u, &r.Rule, &r.URL, &r.Envelope, &r.Original)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -364,7 +322,7 @@ func (s *Store) GetQuarantine(ctx context.Context, id string) (*Quarantined, err
 	return &r, nil
 }
 
-// ErrNotHeld means the event was already released or dropped.
+// ErrNotHeld means the event was already released or dropped, or has expired.
 var ErrNotHeld = errors.New("store: event is not held")
 
 // Release queues a held event for delivery with the given (updated)

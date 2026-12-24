@@ -517,3 +517,16 @@ func TestFullQueueDropsInsteadOfBlocking(t *testing.T) {
 		t.Fatalf("dropped %d", r.Dropped())
 	}
 }
+
+func TestExpiredEventLosesItsText(t *testing.T) {
+	r := newRecorder(t, Options{StoreContent: true})
+	write(t, r, decided("env_X", "quarantine", t0), audit.Record{Time: t0.Add(time.Hour), Stage: audit.StageExpired, Source: "github", EnvelopeID: "env_X", Reason: "held longer than quarantine.retention"})
+	d := get(t, r, "env_X")
+	if d.Status != StatusExpired || d.ContentStored || stages(d) != "decided,expired" || d.Author != "mallory" || !strings.Contains(d.StatusReason, "retention") {
+		t.Fatalf("%+v", d)
+	}
+	page, err := r.List(context.Background(), Filter{Status: []string{StatusExpired}})
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("%+v %v", page, err)
+	}
+}
