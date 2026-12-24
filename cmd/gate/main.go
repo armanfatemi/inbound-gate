@@ -36,6 +36,7 @@ func commands() []command {
 		{"serve", "run the gate", cmdServe},
 		{"validate", "check a config file and print what it sets up", cmdValidate},
 		{"test", "show what the gate would do with a payload, without sending anything", cmdTest},
+		{"check", "decide on the event of a GitHub Actions run, without a server", cmdCheck},
 		{"quarantine", "list, show, release or drop held events", cmdQuarantine},
 		{"send", "sign a payload as a source would and post it to a running gate", cmdSend},
 		{"init", "print a starter config", cmdInit},
@@ -65,6 +66,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 0
 		case errors.Is(err, flag.ErrHelp):
 			return 0
+		case errors.Is(err, errNotDelivered):
+			return exitNotDelivered
 		case errors.Is(err, errUsage):
 			fmt.Fprintf(stderr, "gate %s: %v\n", c.name, err)
 			return 2

@@ -1,0 +1,22 @@
+# The policy gate check uses when no config is given.
+policy:
+  default: quarantine
+  rules:
+    - name: hidden-content
+      when: hidden_content
+      action: quarantine
+      reason: text contained hidden content
+
+    - name: no-authored-text
+      when: "!has_untrusted"
+      action: quarantine
+      reason: the event has no text with a known author, so trust cannot be judged
+
+    - name: trusted-authors
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+      reason: every author is a collaborator or higher
+
+    - name: untrusted-author
+      action: quarantine
+      reason: at least one author is below collaborator

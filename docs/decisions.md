@@ -95,6 +95,26 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Released envelopes stay sanitized** and carry `policy.released: true`, so
   the agent can tell a human let the event through.
 
+## GitHub Actions
+
+- **`gate check` is stateless.** It uses the same pipeline as the server, with
+  no database, delivery or secrets. It ignores the config sections it does not
+  use, so a server's config works without its secrets.
+- **`source.verified` is `false`.** The gate checks no signature in this mode:
+  it trusts the file the runner wrote. Saying `true` would claim a check that
+  did not happen.
+- **`pull_request_target` becomes `pull_request`** in the event type, because
+  that is the webhook behind it and the payload is the same. Rules then work
+  the same in both modes.
+- **Exit status 3 for held and dropped**, apart from 1 and 2 for errors, so a
+  script can tell "the policy said no" from "there was no decision".
+- **Outputs carry no authored text.** They hold the action, the rule and
+  reason from the config, a trust level and a path. Messages about bad
+  payloads do not quote them, because the runner acts on commands in the log.
+- **`version: auto` builds from source unless the action's ref is the release
+  tag of its own source.** A branch or commit can differ from the last release,
+  and running a different gate from the one pinned would be a surprise.
+
 ## Operations
 
 - **Admin on a separate listener**, `127.0.0.1:9090` by default. The
