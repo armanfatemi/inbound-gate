@@ -126,6 +126,8 @@ source.
 - **Slack adapter** for the Events API: messages, mentions, edits, files and
   link previews, with trust you assign to member, app and workspace ids. See
   [slack.md](docs/slack.md).
+- **Linear adapter** for agent sessions, issues, comments and projects, with
+  trust you assign to user and workspace ids. See [linear.md](docs/linear.md).
 - **Secret rotation** without downtime for every source.
 - **Sanitizer** for HTML comments and hidden elements, invisible,
   bidirectional and tag characters, chat-template tokens, hidden Markdown, and
@@ -153,6 +155,7 @@ source.
 - [Quickstart](docs/quickstart.md)
 - [Configuration reference](docs/config.md)
 - [Slack](docs/slack.md): creating the app and what the agent receives
+- [Linear](docs/linear.md): agent sessions and other webhooks, with example rules
 - [GitHub Actions](docs/github-actions.md): gating an agent that runs in a workflow
 - [Web UI](docs/ui.md): enabling it, security, and adding a page
 - [Envelope contract](docs/envelope.md) and its [JSON Schema](envelope/schema.json)

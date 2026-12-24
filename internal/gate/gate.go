@@ -147,7 +147,9 @@ type Outcome struct {
 }
 
 // Accepted reports whether the sender should consider the webhook received.
-func (o Outcome) Accepted() bool { return o.Status == http.StatusAccepted }
+func (o Outcome) Accepted() bool {
+	return o.Stage == audit.StageDecided || o.Stage == audit.StageDuplicate
+}
 
 // Process runs the pipeline for one webhook.
 func (g *Gate) Process(ctx context.Context, in Input) Outcome {
@@ -204,7 +206,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 		if dup, err := g.store.Seen(ctx, src.cfg.ID, keys, after); err != nil {
 			return g.fail(in, rec, start, err)
 		} else if dup {
-			return g.duplicate(in, rec, start)
+			return g.duplicate(in, src, rec, start)
 		}
 	}
 
@@ -273,7 +275,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	rec.Detectors = env.Detectors
 
 	if in.DryRun {
-		return Outcome{Status: http.StatusAccepted, Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
+		return Outcome{Status: src.cfg.AcceptedStatus(), Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
 	}
 
 	// 7. Record durably, then answer the sender.
@@ -290,11 +292,11 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	}
 	if err := g.store.Commit(ctx, c); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
-			return g.duplicate(in, rec, start)
+			return g.duplicate(in, src, rec, start)
 		}
 		return g.fail(in, rec, start, err)
 	}
-	rec.Stage, rec.HTTPStatus = audit.StageDecided, http.StatusAccepted
+	rec.Stage, rec.HTTPStatus = audit.StageDecided, src.cfg.AcceptedStatus()
 	rec.LatencyMS = ms(time.Since(start))
 	rec.Envelope = raw
 	g.audit.Log(rec)
@@ -306,7 +308,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	g.metrics.Requests.WithLabelValues(src.cfg.ID, "accepted").Inc()
 	g.metrics.Decisions.WithLabelValues(src.cfg.ID, string(d.Action), d.Rule).Inc()
 	g.metrics.Latency.WithLabelValues(src.cfg.ID).Observe(time.Since(start).Seconds())
-	return Outcome{Status: http.StatusAccepted, Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
+	return Outcome{Status: src.cfg.AcceptedStatus(), Stage: audit.StageDecided, Reason: d.Reason, Envelope: env}
 }
 
 // dedupeKeys are the keys an event is remembered by: the delivery id and a
@@ -314,8 +316,13 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 // and body), so a replay with a forged delivery id is still caught. The
 // cost: for a sender that signs neither timestamp nor id, two distinct
 // events with byte-identical bodies inside dedupe_window count as one,
-// because nothing signed tells them apart from a replay.
+// because nothing signed tells them apart from a replay. Where the sending
+// time is inside the body, it is left out, so a retry with a new time and a
+// new delivery id is still the same event.
 func dedupeKeys(signed auth.Result, body []byte, deliveryID string) []string {
+	if signed.Content != "" {
+		body = []byte(signed.Content)
+	}
 	h := sha256.New()
 	h.Write([]byte(signed.Timestamp))
 	h.Write([]byte{0})
@@ -345,11 +352,11 @@ func (g *Gate) handshake(in Input, rec audit.Record, start time.Time, reply stri
 	return Outcome{Status: http.StatusOK, Stage: audit.StageHandshake, Reason: rec.Reason, Reply: reply}
 }
 
-func (g *Gate) duplicate(in Input, rec audit.Record, start time.Time) Outcome {
-	rec.Stage, rec.HTTPStatus, rec.Reason = audit.StageDuplicate, http.StatusAccepted, "already received"
+func (g *Gate) duplicate(in Input, src *source, rec audit.Record, start time.Time) Outcome {
+	rec.Stage, rec.HTTPStatus, rec.Reason = audit.StageDuplicate, src.cfg.AcceptedStatus(), "already received"
 	rec.EnvelopeID = ""
 	g.finish(in, rec, start, "duplicate")
-	return Outcome{Status: http.StatusAccepted, Stage: audit.StageDuplicate, Reason: "already received"}
+	return Outcome{Status: src.cfg.AcceptedStatus(), Stage: audit.StageDuplicate, Reason: "already received"}
 }
 
 func (g *Gate) fail(in Input, rec audit.Record, start time.Time, err error) Outcome {

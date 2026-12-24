@@ -38,7 +38,7 @@ function stageText(st, d) {
     case "delivery_retry": return `Attempt ${st.attempt}: ${st.reason || "failed"}. The gate will retry.`;
     case "delivery_failed": return st.reason || "";
     case "rejected": return `HTTP ${st.http_status}: ${st.reason}. Nothing was forwarded or stored.`;
-    case "duplicate": return "Already received inside the dedupe window; the sender got 202 and nothing else happened.";
+    case "duplicate": return "Already received inside the dedupe window; the sender was told it was accepted and nothing else happened.";
     default: return st.reason || "";
   }
 }

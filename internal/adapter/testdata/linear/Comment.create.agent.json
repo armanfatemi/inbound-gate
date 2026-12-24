@@ -1,0 +1,47 @@
+{
+  "action": "create",
+  "actor": {
+    "id": "a9e47000-1111-4111-8111-111111111111",
+    "name": "Botcoder",
+    "email": "botcoder@example.com",
+    "avatarUrl": null,
+    "url": "https://linear.app/acme/profiles/botcoder",
+    "type": "user"
+  },
+  "createdAt": "2026-01-08T16:33:12.000Z",
+  "data": {
+    "id": "c0000000-2222-4222-8222-222222222222",
+    "createdAt": "2026-01-08T16:33:12.000Z",
+    "updatedAt": "2026-01-08T16:33:12.000Z",
+    "archivedAt": null,
+    "body": "Done, see the pull request.",
+    "issueId": "155e0000-2222-4222-8222-222222222222",
+    "userId": "a9e47000-1111-4111-8111-111111111111",
+    "reactionData": [],
+    "botActor": null,
+    "issue": {
+      "id": "155e0000-2222-4222-8222-222222222222",
+      "title": "Fix accessibility on checkout page",
+      "teamId": "7ea00000-2222-4222-8222-222222222222",
+      "team": {
+        "id": "7ea00000-2222-4222-8222-222222222222",
+        "key": "ENG",
+        "name": "Engineering"
+      },
+      "identifier": "ENG-123",
+      "url": "https://linear.app/acme/issue/ENG-123/fix-accessibility-on-checkout-page"
+    },
+    "user": {
+      "id": "a9e47000-1111-4111-8111-111111111111",
+      "name": "Botcoder",
+      "email": "botcoder@example.com",
+      "avatarUrl": null,
+      "url": "https://linear.app/acme/profiles/botcoder"
+    }
+  },
+  "type": "Comment",
+  "organizationId": "0a0a0a0a-1111-4111-8111-111111111111",
+  "url": "https://linear.app/acme/issue/ENG-123/fix-accessibility-on-checkout-page#comment-c0000000",
+  "webhookTimestamp": 1767889992512,
+  "webhookId": "40000000-2222-4222-8222-222222222222"
+}

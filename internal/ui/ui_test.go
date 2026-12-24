@@ -59,6 +59,13 @@ sources:
       trusted_users: {U0ALICE001: member}
       trusted_bots: {A0CIBOT001: external}
       team_trust: {T0HOME0001: contributor}
+  - id: linear
+    kind: linear
+    secret_env: GH
+    linear:
+      trusted_users: {a11ce000-1111-4111-8111-111111111111: member}
+      workspace_trust: {0a0a0a0a-1111-4111-8111-111111111111: contributor}
+      own_app: [a9e47000-1111-4111-8111-111111111111]
   - id: helpdesk
     kind: generic
     secret_env: GH
@@ -442,7 +449,7 @@ func TestConfigViewHasNoSecrets(t *testing.T) {
 			t.Errorf("config view contains %q", secret)
 		}
 	}
-	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`} {
+	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `"Linear-Signature"`, `"timestamp_field":"webhookTimestamp","tolerance":"1m"`, `"a11ce000-1111-4111-8111-111111111111":"member"`, `"0a0a0a0a-1111-4111-8111-111111111111":"contributor"`, `"own_app":["a9e47000-1111-4111-8111-111111111111"]`, `http://127.0.0.1:1/events`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("config view missing %s", want)
 		}

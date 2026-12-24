@@ -39,6 +39,19 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Slack blocks are left out only when they repeat the text.** Delivering
   both every time would double each message; choosing one would hide content
   that an app shows in only one of them.
+- **Linear trust needs proof of who wrote the text.** Anyone in a workspace can
+  edit an issue, and an update names its actor but not the author of each text.
+  So a title or description has an author only in the event that creates it.
+  Otherwise a trusted person who changes a priority would vouch for text someone
+  else put there.
+- **Linear's own ids are configured.** Only agent events say which app they are
+  for, so `own_app` names it for the others.
+- **Structural values from Linear are matched by form.** Each key has one
+  (UUID, time, single word), so free text cannot pass even where Linear's schema
+  only says "string". Issue addresses lose their title part.
+- **Linear's tolerance is one minute, and configurable.** That is what Linear
+  advises. Its docs do not say whether a retry has a new time, so the limit can
+  be raised, but not beyond what replay detection covers.
 - **Handshakes are an adapter result, not a special source.** An adapter may
   return a reply instead of an event. The gate sends it only for a verified
   request, as `text/plain`, and writes one audit line. The web UI's history
@@ -79,6 +92,8 @@ Choices the roadmap left to the builder, and the reasons for them.
   send two byte-identical bodies within the dedupe window.
   Standard Webhooks also signs a message id; it joins that hash, so two events
   with the same body in the same second stay two events.
+  Linear puts the sending time in the body; it is left out of the hash, so a
+  retry is recognised even with a new time and a new delivery id.
 - **A shared token does not make a source verified.** `source.verified` has
   always meant that a signature over the body matched, and agents and policies
   rely on that. Token sources get `verified: false` and the additional
@@ -97,7 +112,8 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Rate limits are per client address**, checked before the signature, so an
   unsigned flood spends the flooder's budget, not the real sender's.
 - **Commit before acknowledging.** The decision, dedupe keys and outbox entry
-  are written in one transaction before the sender gets 202. Storage failures
+  are written in one transaction before the sender gets 202 (200 for Linear, which counts any other status as a
+  failure). Storage failures
   answer 503 so the sender retries.
 - **Sequential delivery from a durable outbox.** One worker drains due
   entries in order, which keeps ordering predictable and the load on the agent

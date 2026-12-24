@@ -95,7 +95,7 @@ Examples:
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
 	headersFile := fs.String("headers", "", "file with request headers: a JSON object or 'Name: value' lines")
-	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; slack payloads name their own event)")
+	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; slack and linear payloads name their own event)")
 	verify := fs.Bool("verify", false, "check the signature in the headers instead of skipping it")
 	expect := fs.String("expect", "", "exit with status 1 unless the action is this (deliver, drop, quarantine, rejected, handshake)")
 	asJSON := fs.Bool("json", false, "print only the envelope as JSON")
@@ -392,7 +392,7 @@ Example:
 	cfgPath := configFlag(fs)
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
-	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones; not used for slack")
+	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones; not used for slack and linear")
 	target := fs.String("url", "", "gate base URL (default: from server.listen)")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -412,6 +412,10 @@ Example:
 	if err != nil {
 		return err
 	}
+	verifier := auth.ForSource(src)
+	if s, ok := verifier.(auth.Stamper); ok {
+		body = s.Stamp(body, time.Now())
+	}
 	base := *target
 	if base == "" {
 		base = "http://" + localAddr(cfg.Server.Listen)
@@ -430,6 +434,8 @@ Example:
 		req.Header.Set("X-GitHub-Delivery", randomID())
 	case config.KindSlack:
 		// The signature headers are all it needs.
+	case config.KindLinear:
+		req.Header.Set("Linear-Delivery", randomID())
 	default:
 		if *event != "" && src.EventType.Header != "" {
 			req.Header.Set(src.EventType.Header, *event)
@@ -439,7 +445,7 @@ Example:
 		}
 	}
 	// Last, so nothing above can replace a signed header.
-	if s, ok := auth.ForSource(src).(auth.Signer); ok {
+	if s, ok := verifier.(auth.Signer); ok {
 		s.SignRequest(req.Header, body, "msg_"+randomID(), time.Now())
 	}
 	resp, err := http.DefaultClient.Do(req)
