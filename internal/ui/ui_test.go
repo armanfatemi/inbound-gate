@@ -52,6 +52,13 @@ sources:
     secret_env: GH
     github:
       trusted_users: {octocat: owner}
+  - id: slack
+    kind: slack
+    secret_env: GH
+    slack:
+      trusted_users: {U0ALICE001: member}
+      trusted_bots: {A0CIBOT001: external}
+      team_trust: {T0HOME0001: contributor}
   - id: helpdesk
     kind: generic
     secret_env: GH
@@ -435,7 +442,7 @@ func TestConfigViewHasNoSecrets(t *testing.T) {
 			t.Errorf("config view contains %q", secret)
 		}
 	}
-	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `http://127.0.0.1:1/events`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`} {
+	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("config view missing %s", want)
 		}

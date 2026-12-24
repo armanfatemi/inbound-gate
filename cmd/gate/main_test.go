@@ -606,6 +606,48 @@ func TestExamplePayloads(t *testing.T) {
 	}
 }
 
+// validate, test and send work for a slack source.
+func TestSlackCommands(t *testing.T) {
+	ag := newTestAgent(t)
+	dir := t.TempDir()
+	t.Setenv("SLACK_SIGNING_SECRET", "slack-secret")
+	t.Setenv("GATE_DELIVERY_SECRET", "dsec")
+	path := writeFile(t, dir, "s.yaml", `
+server: {listen: "127.0.0.1:0", admin_listen: "127.0.0.1:0"}
+storage: {path: `+filepath.Join(dir, "gate.db")+`}
+deliver: {url: "`+ag.srv.URL+`", secret_env: GATE_DELIVERY_SECRET}
+sources:
+  - {id: slack, kind: slack, secret_env: SLACK_SIGNING_SECRET, slack: {team_trust: {T0HOME0001: member}}}
+policy:
+  rules:
+    - {name: members, when: 'trust_at_least(min_trust, "member")', action: deliver}
+`)
+	fixtures := "../../internal/adapter/testdata/slack/"
+	mention, handshake := fixtures+"app_mention.json", fixtures+"url_verification.json"
+
+	if code, out, errOut := runCmd(t, "validate", "--config", path); code != 0 || !strings.Contains(out, "/in/slack") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCmd(t, "test", "--config", path, "--source", "slack", "--payload", mention, "--expect", "deliver"); code != 0 || !strings.Contains(out, "event.text") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCmd(t, "test", "--config", path, "--source", "slack", "--payload", handshake); code != 0 || !strings.Contains(out, "handshake: HTTP 200") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := runCmd(t, "test", "--config", path, "--source", "slack", "--payload", handshake, "--expect", "handshake"); code != 0 {
+		t.Fatal(errOut)
+	}
+
+	base, _, stop, _ := startServe(t, path)
+	defer stop()
+	for payload, want := range map[string]string{handshake: "200 OK 3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P", mention: "202 Accepted"} {
+		if code, out, errOut := runCmd(t, "send", "--config", path, "--url", base, "--source", "slack", "--payload", payload); code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("%d %q %q", code, out, errOut)
+		}
+	}
+	waitFor(t, "delivery", func() bool { return ag.count() == 1 })
+}
+
 // Every scheme, end to end: gate send signs with either secret of a
 // rotation and a running gate accepts it.
 func TestSendEverySchemeToRunningGate(t *testing.T) {

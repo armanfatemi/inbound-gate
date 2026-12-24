@@ -60,6 +60,19 @@ func ForSource(src *config.Source) Verifier {
 			Secrets:       src.Secrets,
 		}
 	}
+	if src.Kind == config.KindSlack {
+		// https://docs.slack.dev/authentication/verifying-requests-from-slack
+		return &HMAC{
+			Header:          "X-Slack-Signature",
+			Prefix:          "v0=",
+			Encoding:        "hex",
+			Algorithm:       "sha256",
+			TimestampHeader: "X-Slack-Request-Timestamp",
+			SignedPayload:   "v0:{timestamp}:{body}",
+			Tolerance:       5 * time.Minute,
+			Secrets:         src.Secrets,
+		}
+	}
 	s := src.Signature
 	switch s.Scheme {
 	case config.SchemeStandardWebhooks:

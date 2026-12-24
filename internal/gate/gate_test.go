@@ -122,10 +122,16 @@ func (a *agent) received() []*envelope.Envelope {
 
 func newHarness(t *testing.T, extra string) *harness {
 	t.Helper()
+	return newHarnessYAML(t, func(y string) string { return y + extra })
+}
+
+// newHarnessYAML starts a gate with the test config as changed by edit.
+func newHarnessYAML(t *testing.T, edit func(string) string) *harness {
+	t.Helper()
 	ag := newAgent()
 	t.Cleanup(ag.server.Close)
 	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "ADMIN": "admintok"}
-	cfg, err := config.Parse([]byte(testConfig(ag.server.URL, extra)), func(k string) string { return env[k] })
+	cfg, err := config.Parse([]byte(edit(testConfig(ag.server.URL, ""))), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}

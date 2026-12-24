@@ -142,6 +142,7 @@ type Outcome struct {
 	Status   int    // HTTP status for the sender
 	Stage    string // audit stage
 	Reason   string
+	Reply    string // plain text to answer a handshake with
 	Envelope *envelope.Envelope
 }
 
@@ -186,6 +187,13 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 		ev.DeliveryID = res.DeliveryID
 	}
 	rec.EventType, rec.DeliveryID = ev.Type, ev.DeliveryID
+
+	if ev.Reply != "" {
+		if !res.Verified {
+			return g.reject(in, rec, start, http.StatusUnauthorized, "authentication failed: a handshake must be signed")
+		}
+		return g.handshake(in, rec, start, ev.Reply)
+	}
 
 	// 3. Replay and duplicate check. A replay with a forged delivery id
 	// still has the same body; a replay with a changed body fails the
@@ -327,6 +335,14 @@ func (g *Gate) reject(in Input, rec audit.Record, start time.Time, status int, r
 	rec.Stage, rec.HTTPStatus, rec.Reason = audit.StageRejected, status, reason
 	g.finish(in, rec, start, outcomeLabel(status))
 	return Outcome{Status: status, Stage: audit.StageRejected, Reason: reason}
+}
+
+// handshake answers a provider checking the endpoint. Nothing is stored or
+// delivered.
+func (g *Gate) handshake(in Input, rec audit.Record, start time.Time, reply string) Outcome {
+	rec.Stage, rec.HTTPStatus, rec.Reason = audit.StageHandshake, http.StatusOK, "endpoint check answered"
+	g.finish(in, rec, start, "handshake")
+	return Outcome{Status: http.StatusOK, Stage: audit.StageHandshake, Reason: rec.Reason, Reply: reply}
 }
 
 func (g *Gate) duplicate(in Input, rec audit.Record, start time.Time) Outcome {

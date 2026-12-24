@@ -1,0 +1,115 @@
+{
+  "token": "verification-token-not-a-secret",
+  "team_id": "T0HOME0001",
+  "context_team_id": "T0HOME0001",
+  "context_enterprise_id": null,
+  "api_app_id": "A0AGENT001",
+  "event": {
+    "user": "U0ALICE001",
+    "team": "T0HOME0001",
+    "channel": "C0GENERAL1",
+    "type": "message",
+    "text": "see <https://example.com/post>",
+    "ts": "1760000010.000100",
+    "event_ts": "1760000010.000100",
+    "channel_type": "channel",
+    "blocks": [
+      {
+        "type": "rich_text",
+        "block_id": "b1",
+        "elements": [
+          {
+            "type": "rich_text_section",
+            "elements": [
+              {
+                "type": "text",
+                "text": "see "
+              },
+              {
+                "type": "link",
+                "url": "https://example.com/post"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "attachments": [
+      {
+        "id": 1,
+        "from_url": "https://example.com/post",
+        "original_url": "https://example.com/post",
+        "service_name": "Example",
+        "service_icon": "https://example.com/i.png",
+        "title": "A post",
+        "title_link": "https://example.com/post",
+        "text": "Words of the page's author",
+        "fallback": "Example: A post",
+        "color": "#36a64f"
+      },
+      {
+        "id": 2,
+        "is_msg_unfurl": true,
+        "author_id": "U0EXTERN01",
+        "author_name": "Mallory",
+        "ts": "1750000000.000100",
+        "channel_id": "C0SHARED01",
+        "text": "quoted message",
+        "fields": [
+          {
+            "title": "Severity",
+            "value": 5,
+            "short": true
+          }
+        ],
+        "message_blocks": [
+          {
+            "team": "T0PARTNER1",
+            "channel": "C0SHARED01",
+            "ts": "1750000000.000100",
+            "message": {
+              "blocks": [
+                {
+                  "type": "rich_text",
+                  "block_id": "b1",
+                  "elements": [
+                    {
+                      "type": "rich_text_section",
+                      "elements": [
+                        {
+                          "type": "text",
+                          "text": "quoted "
+                        },
+                        {
+                          "type": "text",
+                          "text": "message",
+                          "style": {
+                            "bold": true
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "type": "event_callback",
+  "event_id": "Ev0UNFURL01",
+  "event_time": 1760000000,
+  "authorizations": [
+    {
+      "enterprise_id": null,
+      "team_id": "T0HOME0001",
+      "user_id": "U0AGENT001",
+      "is_bot": true,
+      "is_enterprise_install": false
+    }
+  ],
+  "is_ext_shared_channel": false,
+  "event_context": "4-eyJldCI6Im1lc3NhZ2UifQ"
+}

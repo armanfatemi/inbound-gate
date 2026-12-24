@@ -29,6 +29,20 @@ Choices the roadmap left to the builder, and the reasons for them.
   the agent can fetch or attacker-supplied extra keys. Generic sources default
   to `unmapped: untrusted` because the gate cannot know their schema, and
   treating unknown text as authored by an unknown person is the safe reading.
+- **Slack trust is configured, not derived.** Slack sends no role, and
+  `team_id` names the workspace that received the event, not the author's. The
+  author's own workspace ids are used instead, the lowest counts, and an
+  ambiguous one in a shared channel counts as external.
+- **Slack attachments are always by an unknown author.** They hold link
+  previews and quoted messages. No documented marker reliably separates those
+  from an app's own attachment.
+- **Slack blocks are left out only when they repeat the text.** Delivering
+  both every time would double each message; choosing one would hide content
+  that an app shows in only one of them.
+- **Handshakes are an adapter result, not a special source.** An adapter may
+  return a reply instead of an event. The gate sends it only for a verified
+  request, as `text/plain`, and writes one audit line. The web UI's history
+  leaves it out because it is not an event.
 - **Free-text names are authored.** Branch and tag names (pull request head
   and push `ref`), commit messages, file paths in review comments and the
   "from" side of edits are typed by people and go under `untrusted`. Ids,

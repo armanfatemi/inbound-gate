@@ -1,0 +1,35 @@
+{
+  "token": "verification-token-not-a-secret",
+  "team_id": "T0HOME0001",
+  "context_team_id": "T0HOME0001",
+  "context_enterprise_id": null,
+  "api_app_id": "A0AGENT001",
+  "event": {
+    "type": "message",
+    "subtype": "bot_message",
+    "bot_id": "B0HOOK0001",
+    "username": "Deploy Hook",
+    "text": "Deployed",
+    "ts": "1760000004.000100",
+    "event_ts": "1760000004.000100",
+    "channel": "C0GENERAL1",
+    "channel_type": "channel",
+    "icons": {
+      "emoji": ":rocket:"
+    }
+  },
+  "type": "event_callback",
+  "event_id": "Ev0BOTMSG02",
+  "event_time": 1760000000,
+  "authorizations": [
+    {
+      "enterprise_id": null,
+      "team_id": "T0HOME0001",
+      "user_id": "U0AGENT001",
+      "is_bot": true,
+      "is_enterprise_install": false
+    }
+  ],
+  "is_ext_shared_channel": false,
+  "event_context": "4-eyJldCI6Im1lc3NhZ2UifQ"
+}

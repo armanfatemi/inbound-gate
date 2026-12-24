@@ -52,6 +52,10 @@ type Event struct {
 	DeliveryID string
 	Structural map[string]any
 	Fields     []Field
+	// Reply, when set, means the request is the provider checking the
+	// endpoint, not an event. The gate answers with this text, only if the
+	// request's signature was checked, and records nothing but an audit line.
+	Reply string
 	// Doc is the decoded payload, kept for callers that need it.
 	Doc any
 }
@@ -68,6 +72,8 @@ func ForSource(src *config.Source) (Adapter, error) {
 		return newGitHub(src), nil
 	case config.KindGeneric:
 		return newGeneric(src)
+	case config.KindSlack:
+		return newSlack(src), nil
 	}
 	return nil, fmt.Errorf("adapter: unknown kind %q", src.Kind)
 }

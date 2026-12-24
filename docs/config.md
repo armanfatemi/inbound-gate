@@ -79,7 +79,7 @@ text is always NFC-normalised. Every change is reported per field in
 ```yaml
 sources:
   - id: github                # URL path /in/github; lowercase letters, digits, - and _
-    kind: github              # github or generic
+    kind: github              # github, slack or generic
     secret_env: GITHUB_WEBHOOK_SECRET
     allow_ips: []             # optional CIDR allow-list
     rate_limit: {per_second: 20, burst: 100}
@@ -144,6 +144,118 @@ member, `COLLABORATOR` → collaborator, `CONTRIBUTOR` → contributor,
         - issue.milestone.number
     unmapped: drop              # drop (default for github) or untrusted
 ```
+
+### Slack sources
+
+For the [Slack Events API](https://docs.slack.dev/apis/events-api). See
+[slack.md](slack.md) for creating the Slack app.
+
+```yaml
+  - id: slack
+    kind: slack
+    secret_env: SLACK_SIGNING_SECRET   # the app's signing secret
+    slack:
+      team_trust:                 # by the author's workspace (T...) or organisation (E...)
+        T012ABCDEF: collaborator
+      trusted_users:              # by member id; wins over team_trust
+        U012ABCDEF: owner
+        T0PARTNER1/U034GHIJKL: contributor   # only when that member writes from that workspace
+      trusted_bots:               # by app id (A...) or bot id (B...)
+        A012ABCDEF: contributor
+    unmapped: drop                # drop (default for slack) or untrusted
+```
+
+**Built in.** The signature (`X-Slack-Signature` over
+`v0:{timestamp}:{body}`, at most 5 minutes old), the delivery id (`event_id`,
+so Slack's retries are recognised although each has a new timestamp) and the
+event type: `app_mention`, `message` or `message.<subtype>` such as
+`message.message_changed`. Slack's `url_verification` check is answered once
+its signature matches. It appears in the audit log with stage `handshake` and
+creates no event, so it also never matches a policy rule. A source with
+`insecure_allow_unsigned` accepts unsigned events but does not answer
+unsigned checks.
+
+**Trust.** Slack sends no role with a message, so nobody is trusted until you
+say so. Names are never used, since people choose them. For a person:
+
+1. An entry in `trusted_users` decides.
+2. Otherwise `team_trust` applies to every workspace the event names for the
+   author (`team`, `user_team`, `source_team`, `user_profile.team`) and the
+   lowest result counts. An unlisted workspace gives `external`. In a channel
+   shared with another organisation, `team` alone is not accepted as proof;
+   nor is it when the event does not say whether the channel is shared.
+3. With no workspace named, the author is `unknown`.
+
+`team_trust` includes guests of that workspace, because events do not mark
+them. The workspace that received the event (`team_id`) is never used for
+trust.
+
+Messages posted by an app, including those posted on behalf of a person, and
+messages from Slackbot (`USLACKBOT`) get the trust in `trusted_bots`, and
+otherwise `external`. They never get `team_trust` or `trusted_users`, because
+bots repeat text that others wrote.
+
+**Text** (`untrusted`) for `message` and `app_mention` events:
+
+| Field | Author |
+|---|---|
+| `event.text`, `event.blocks[n]`, `event.metadata`, `topic`, `purpose`, channel names | The sender |
+| `event.username`, `event.bot_profile.name`, `event.user_profile.*` names | The sender |
+| `event.files[n].name` and `.title` | Who uploaded the file. `unknown` for linked documents and forwarded email |
+| Other text about a file, such as `preview` | `unknown` |
+| `event.attachments[n].*` | Always `unknown`: link previews and quoted messages are other people's words |
+| The same under `event.message` (after an edit), `event.previous_message` (before it, or deleted) and `event.root` (the start of the thread) | The author of that message |
+
+- **Blocks.** Slack sends a person's message twice, as `text` and as `blocks`.
+  When both say the same, apart from formatting marks and white space, only
+  `event.text` is delivered and `event.blocks_match_text` is `true`. When they
+  differ it is `false` and both are delivered, one field per block, because
+  Slack shows people the blocks and the text may not have been seen by anyone.
+  Any block type is read, including ones the gate does not know. Block ids,
+  action ids and styles are left out.
+- **Slack's notation is decoded** before cleaning: `&lt;`, `&gt;` and `&amp;`
+  are unescaped, `<!here>` becomes `@here`, and `<!subteam^S1>` and
+  `<!date^...>` become `{!subteam^S1}` and `{!date^...}`. Without this the
+  sanitizer would miss escaped tokens and take `<!here>` for an HTML comment.
+  Mentions (`<@U012ABCDEF>`) and links (`<https://...|label>`) stay as they are.
+  An HTML comment someone types as text is removed, as for every source.
+- **File contents are not in the event.** The agent gets ids in
+  `event.files.id`. Anything it then downloads has not passed through the gate.
+
+**Structural values**, where the event has them: `team_id`, `api_app_id`,
+`event_id`, `event_time`, `is_ext_shared_channel`, `authorizations.team_id`,
+`authorizations.user_id`; and under `event.`: `subtype`, `user`, `channel`,
+`channel_type`, `ts`, `event_ts`, `thread_ts`, `deleted_ts`, `team`,
+`user_team`, `source_team`, `bot_id`, `app_id`, `hidden`, `client_msg_id`,
+`edited.*`, `bot_profile.id` and `bot_profile.app_id`. The gate adds:
+
+| Value | |
+|---|---|
+| `event.from_bot` | An app or Slackbot sent the message. Always present. |
+| `event.from_this_app` | The app this event was sent to also wrote the message. For edits and deletions, the message that changed. Always present. |
+| `event.blocks_match_text` | See above. Present when a message has both. |
+
+An agent that posts where it also listens would trigger itself. Drop its own
+messages first:
+
+```yaml
+    - name: own-messages
+      when: source.kind == "slack" && event.structural["event.from_this_app"] == true
+      action: drop
+```
+
+Other values are present only when Slack sends them, and a rule that reads a
+missing key quarantines the event, so test for it first:
+`"event.thread_ts" in event.structural && ...`. `sender` is empty for Slack;
+use `event.structural["event.user"]`.
+
+**Other event types** (reactions, joins and so on) keep only these structural
+values. Set `unmapped: untrusted` to also get their remaining text with an
+unknown author. `app_rate_limited` arrives as an event of that type.
+
+**Not supported:** slash commands, buttons, shortcuts and modals. Slack sends
+them form-encoded, and the gate answers 415. Socket Mode does not use
+webhooks, so it cannot go through the gate.
 
 ### Generic sources
 
@@ -338,7 +450,7 @@ Variables available in `when`:
 | `source` | map | `id`, `kind`, `verified`, `auth`, `delivery_id`. `verified` is true only when a signature over the body matched. `auth` is `"token"` for [token sources](#token-sources) and `""` for all others |
 | `event.type` | string | e.g. `issues.opened`, `push` |
 | `event.structural` | map | Provider-generated values by path, e.g. `event.structural["repository.full_name"]` |
-| `sender` | string | `event.structural["sender.login"]`, or `""` |
+| `sender` | string | `event.structural["sender.login"]` (GitHub), or `""` |
 | `fields` | list | Each: `name`, `pattern` (name with `[*]`), `author`, `trust`, `text`, `truncated`, `modifications` (map kind → count) |
 | `min_trust` | string | Lowest trust among fields; `unknown` when there are none, so events without authored text (stars, forks, unknown event types) never pass a trust rule |
 | `has_untrusted` | bool | Any authored fields at all |

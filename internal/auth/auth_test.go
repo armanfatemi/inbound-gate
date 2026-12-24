@@ -7,6 +7,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"hash"
 	"net/http"
 	"strconv"
@@ -149,6 +150,42 @@ func TestSignRoundTrip(t *testing.T) {
 		h.Set("T", ts)
 		if _, err := v.Verify(h, []byte("b"), now); err != nil {
 			t.Fatalf("%s: %v", enc, err)
+		}
+	}
+}
+
+// Slack's published example:
+// https://docs.slack.dev/authentication/verifying-requests-from-slack
+func TestSlackVector(t *testing.T) {
+	src := &config.Source{Kind: config.KindSlack, Secrets: [][]byte{[]byte("8f742231b10e8888abcd99yyyzzz85a5")}}
+	body := []byte("token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c")
+	const ts, sig = "1531420618", "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503"
+	at := time.Unix(1531420618, 0)
+	header := func(ts, sig string) http.Header {
+		h := http.Header{}
+		h.Set("X-Slack-Request-Timestamp", ts)
+		h.Set("X-Slack-Signature", sig)
+		return h
+	}
+	v := ForSource(src)
+	if res, err := v.Verify(header(ts, sig), body, at.Add(5*time.Minute)); err != nil || !res.Verified || res.Timestamp != ts {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for name, c := range map[string]struct {
+		h    http.Header
+		body []byte
+		now  time.Time
+		want error
+	}{
+		"stale":             {header(ts, sig), body, at.Add(5*time.Minute + time.Second), ErrStaleTimestamp},
+		"from the future":   {header(ts, sig), body, at.Add(-5*time.Minute - time.Second), ErrStaleTimestamp},
+		"changed timestamp": {header("1531420619", sig), body, at, ErrBadSignature},
+		"changed body":      {header(ts, sig), append([]byte("x"), body...), at, ErrBadSignature},
+		"no timestamp":      {header("", sig), body, at, ErrMissingTimestamp},
+		"no signature":      {header(ts, ""), body, at, ErrMissingSignature},
+	} {
+		if _, err := v.Verify(c.h, c.body, c.now); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
 }

@@ -123,6 +123,9 @@ source.
   HMAC-signed JSON webhooks, mapped with JSON paths, with presets for Standard
   Webhooks (OpenAI, GitLab, Svix) and Stripe, and
   [settings for other providers](docs/config.md#settings-for-common-providers).
+- **Slack adapter** for the Events API: messages, mentions, edits, files and
+  link previews, with trust you assign to member, app and workspace ids. See
+  [slack.md](docs/slack.md).
 - **Secret rotation** without downtime for every source.
 - **Sanitizer** for HTML comments and hidden elements, invisible,
   bidirectional and tag characters, chat-template tokens, hidden Markdown, and
@@ -149,6 +152,7 @@ source.
 
 - [Quickstart](docs/quickstart.md)
 - [Configuration reference](docs/config.md)
+- [Slack](docs/slack.md): creating the app and what the agent receives
 - [GitHub Actions](docs/github-actions.md): gating an agent that runs in a workflow
 - [Web UI](docs/ui.md): enabling it, security, and adding a page
 - [Envelope contract](docs/envelope.md) and its [JSON Schema](envelope/schema.json)
