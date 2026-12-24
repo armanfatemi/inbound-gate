@@ -356,9 +356,14 @@ func (r *Recorder) apply(ctx context.Context, tx *sql.Tx, rec audit.Record) (int
 			return 0, err
 		}
 	case audit.StageExpired:
-		// Expiry deletes the event's text, so its copy here goes as well.
-		_, err := tx.ExecContext(ctx, `UPDATE ui_events SET updated_at = ?, status = ?, status_reason = ?, envelope = NULL WHERE id = ?`, ms, status, reason, id)
+		// Expiry deletes the event's text, so its copy here goes as well,
+		// with what a policy error quotes of it.
+		const cut = `reason = CASE WHEN reason LIKE 'policy error: %' THEN 'policy error' ELSE reason END`
+		_, err := tx.ExecContext(ctx, `UPDATE ui_events SET updated_at = ?, status = ?, status_reason = ?, envelope = NULL, `+cut+` WHERE id = ?`, ms, status, reason, id)
 		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE ui_stages SET `+cut+` WHERE event_id = ?`, id); err != nil {
 			return 0, err
 		}
 	case audit.StageRejected, audit.StageDuplicate, audit.StageError:
