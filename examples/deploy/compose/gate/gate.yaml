@@ -1,0 +1,38 @@
+# For compose.yaml. Every key here also works with v0.1.0.
+server:
+  listen: ":8080"
+  # Only the monitoring network. The agent and Caddy cannot connect to it.
+  admin_listen: "172.30.81.2:9090"
+  trusted_proxies: ["172.30.80.2/32"]   # Caddy
+
+storage:
+  path: /var/lib/gate/gate.db
+
+deliver:
+  url: http://agent:3000/events
+  secret_file: /run/gate-secrets/delivery
+
+sources:
+  - id: github
+    kind: github
+    secret_file: /run/gate-secrets/github
+
+policy:
+  default: quarantine
+  rules:
+    - name: ignore-pings
+      when: event.type == "ping"
+      action: drop
+
+    - name: hidden-content
+      when: hidden_content
+      action: quarantine
+      reason: text contained hidden content
+
+    - name: maintainers
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+
+    - name: outside-issues
+      when: event.type in ["issues.opened", "issue_comment.created"]
+      action: deliver

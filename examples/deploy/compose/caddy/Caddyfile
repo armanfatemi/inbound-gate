@@ -1,0 +1,16 @@
+{
+	admin off
+}
+
+{$GATE_DOMAIN} {
+	# Webhooks only. /healthz, and anything added later, stays private.
+	handle /in/* {
+		# Caddy replaces any X-Forwarded-For the client sent with the
+		# client's address. If another proxy or a CDN is in front of Caddy,
+		# set trusted_proxies here as well.
+		reverse_proxy gate:8080
+	}
+	handle {
+		respond 404
+	}
+}

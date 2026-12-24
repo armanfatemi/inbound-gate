@@ -193,6 +193,9 @@ changes you make to the source.
 
 ## Before production
 
+[Deploying](deploy.md) has ready-made files for Docker Compose with TLS,
+Kubernetes and systemd, with alert rules, backups and upgrades.
+
 Read the [threat model](threat-model.md). The gate removes hidden content and
 labels everything else; it does not detect or prevent prompt injection in the
 text it delivers. Your agent must keep untrusted text out of its instructions
