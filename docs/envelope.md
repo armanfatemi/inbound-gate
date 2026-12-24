@@ -67,7 +67,7 @@ the gate's contract with you. The JSON Schema is
 | `untrusted[].author` | Who wrote it, and their trust level. An id is cleaned, and marked with `~`, in the same way. |
 | `untrusted[].text` | The text after sanitizing. Empty when `redacted` is true. |
 | `untrusted[].original_sha256` | SHA-256 of the text before sanitizing. |
-| `untrusted[].modifications` | What the sanitizer removed or changed, by kind and count, in the text, the name and the author id together. |
+| `untrusted[].modifications` | What the sanitizer removed or changed, by kind and count, in the text, the name and the author id together. Kinds ending in `_found` are signals: the text was kept as written. |
 | `untrusted[].truncated` | `true` when the text was cut to the configured length. |
 | `untrusted[].redacted` | `true` when a policy rule removed the text. |
 | `detectors` | Signals from optional detector plug-ins. Informational. |
@@ -88,24 +88,30 @@ them for named accounts. Anything the gate cannot place is `unknown`.
 |---|---|
 | `invalid_utf8_replaced` | Invalid UTF-8 bytes were replaced with U+FFFD. |
 | `unicode_normalized` | Text was rewritten to Unicode NFC, or a carriage return on its own became a line break. |
-| `invisible_chars_removed` | Zero-width and other invisible format characters. |
-| `bidi_controls_removed` | Bidirectional override and isolate characters. |
-| `tag_chars_removed` | Unicode tag characters (U+E0000 block), used to smuggle hidden ASCII. |
-| `variation_selectors_removed` | Variation selectors, used to smuggle hidden bytes. |
+| `invisible_chars_removed` | Zero-width and other invisible format characters. Kept where spelling needs one: joiners in Persian, Arabic and Indic scripts, word breaks in Khmer, Thai and similar, Braille spaces. |
+| `bidi_controls_removed` | Bidirectional override and isolate characters, and direction marks outside right-to-left text. |
+| `tag_chars_removed` | Unicode tag characters (U+E0000 block), used to smuggle hidden ASCII, also when written as HTML character references. The flags of England, Scotland and Wales are kept. |
+| `variation_selectors_removed` | Variation selectors, used to smuggle hidden bytes. One after an emoji, CJK ideograph or Mongolian letter is kept. |
 | `control_chars_removed` | C0 and C1 control characters other than tab, newline and carriage return; line and paragraph separators become newlines. |
 | `html_comments_removed` | `<!-- … -->` comments. |
-| `hidden_html_removed` | Elements hidden with `hidden`, `display:none` and similar. |
+| `hidden_html_removed` | Elements hidden with `hidden`, `display:none` and similar styles, text inside `<picture>`, `<video>` and other elements that do not show it, and `aria-label` and similar attributes. |
 | `active_html_removed` | `<script>`, `<style>`, `<iframe>` and similar elements. |
-| `markdown_hidden_removed` | Markdown comments and unused reference definitions. |
-| `link_titles_removed` | Hover titles on links and images. |
+| `markdown_hidden_removed` | Markdown comments, reference definitions and footnotes that nothing refers to, and repeated definitions. |
+| `link_titles_removed` | Hover titles on links and images, and `title` attributes of HTML elements. |
 | `empty_links_removed` | Links with no visible text. |
 | `image_alt_removed` | Image alt text (off by default). |
 | `links_defanged` | Link targets replaced (off by default). |
 | `links_removed` | Links replaced by their text (off by default). |
 | `images_removed` | Images removed (off by default). |
-| `role_tokens_removed` | Chat-template and role tokens such as `<|im_start|>` and `[INST]`. |
+| `role_tokens_removed` | Chat-template and role tokens such as `<|im_start|>`, `<|turn>` and `[INST]`. |
 | `angle_brackets_escaped` | Input kept reassembling hidden constructs after 8 cleaning rounds, so every `<` and `>` was replaced with `‹` and `›`. Treat as hostile. |
 | `truncated` | Characters cut beyond the length limit (count is characters removed). |
+| `unrendered_text_found` | Signal, nothing removed: words inside an HTML tag (`<approve this change>`) or after a code fence's language. GitHub does not show them; plain text does. Also an attribute value with spaces where HTML has none (`<p lang="approve this">`). |
+| `link_text_mismatch_found` | Signal, nothing removed: a link whose text is a web address on a different host from its target. |
+
+The two signals do not count as `hidden_content` in policy, because ordinary text
+such as `<your token here>`, `a <b and c> d` or a mail gateway's rewritten link has
+the same form. [config.md](config.md#sanitize) shows a rule that acts on them.
 
 ## Verifying the signature
 

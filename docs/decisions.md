@@ -47,13 +47,31 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Code blocks are cleaned too.** An HTML comment opened before a code fence
   hides the fence from a reader as well, so exempting code blocks would open a
   bypass. The cost is that legitimate code samples containing `<!--` lose that
-  text, and the change is reported.
+  text, and the change is reported. Rules for definitions, link titles, text
+  attributes, fallback text and `<?` do skip code, because a PHP or JSX sample
+  would otherwise lose most of its content. They skip only code that is code
+  under every reading: top-level fences and one-line code spans, up to the first
+  place where nesting or raw HTML makes that uncertain.
 - **Repeat until stable.** Steps run until the text stops changing (at most 8
   rounds), so removing one construct cannot reveal another. If it never
   settles, angle brackets are escaped as a last resort.
 - **Emoji are not hidden content.** A zero-width joiner between two emoji and
   one variation selector after an emoji are kept; runs of these characters,
   which hidden-text encodings need, are still removed.
+- **Neither is spelling.** Persian, Arabic, Indic scripts, Khmer, Thai,
+  Mongolian, Hebrew and CJK names need characters from the same ranges.
+  Removing them misspells words and used to quarantine such text. One is kept
+  after a visible character of the right script, never a run, and only the first
+  16 supplementary selectors, so at most 4 bits hide behind one ideograph.
+- **Hidden in some renderers is a signal, not a removal.** GitHub drops
+  `<approve this change>`, but also `<your token here>` and half of
+  `a <b and c> d`, and Slack shows all of them. No rule separates these without
+  guessing at meaning, so the text stays and is reported.
+- **A definition inside a paragraph is text.** CommonMark shows `[WARN]: slow`
+  there, so it stays. With a title, as in `[//]: # (note)`, it is still removed,
+  because other renderers hide it.
+- **Role tokens come from published tokenizer files.** Markers that are also
+  ordinary words in brackets (`[ARGS]`, `[EOS]`, `<think>`, `<s>`) are left out.
 - **Links and images are kept by default.** Defanging or removing them breaks
   many legitimate uses; operators who want it set `links` and `images`.
 

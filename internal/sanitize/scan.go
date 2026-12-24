@@ -16,6 +16,12 @@ func anchored(pattern string) *regexp.Regexp {
 // and always begin with one of the start bytes, and it avoids Go's slow
 // unanchored regexp search on large inputs.
 func replaceAt(s, starts string, re *regexp.Regexp, window int, fn func(sub []string) string) string {
+	return replaceAtFunc(s, starts, nil, re, window, func(_ int, sub []string) string { return fn(sub) })
+}
+
+// replaceAtFunc is replaceAt with the offset of the match in s, and an
+// optional cheap test that must hold for the pattern to match.
+func replaceAtFunc(s, starts string, may func(rest string) bool, re *regexp.Regexp, window int, fn func(at int, sub []string) string) string {
 	var b strings.Builder
 	last, i := 0, 0
 	nl := -1 // cached index of the next newline at or after i; len(s) if none
@@ -25,6 +31,10 @@ func replaceAt(s, starts string, re *regexp.Regexp, window int, fn func(sub []st
 			break
 		}
 		i += k
+		if may != nil && !may(s[i:]) {
+			i++
+			continue
+		}
 		if nl < i {
 			if n := strings.IndexByte(s[i:], '\n'); n >= 0 {
 				nl = i + n
@@ -51,7 +61,7 @@ func replaceAt(s, starts string, re *regexp.Regexp, window int, fn func(sub []st
 			b.Grow(len(s))
 		}
 		b.WriteString(s[last:i])
-		b.WriteString(fn(sub))
+		b.WriteString(fn(i, sub))
 		i += loc[1]
 		if loc[1] == 0 {
 			b.WriteByte(s[i])

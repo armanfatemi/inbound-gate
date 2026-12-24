@@ -18,7 +18,7 @@ func TestCleanLabel(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"", ""},
 		{"ticket.comments[3].body", "ticket.comments[3].body"},
-		{`a["x.y"][0].Vec<Item>`, `a["x.y"][0].Vec<Item>`},
+		{`a["x.y"][0].Vec<User>`, `a["x.y"][0].Vec<User>`},
 		{"José <jose@example.com>", "José <jose@example.com>"},
 		{"dependabot[bot]", "dependabot[bot]"},
 		{"ticket.bo\u200bdy", "ticket.body~"},

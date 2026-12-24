@@ -25,7 +25,7 @@ func cleanLabel(s string, maxChars int, mods *[]envelope.Modification) string {
 	r := sanitize.Clean(s, sanitize.Options{HTML: true, Markdown: true, RoleTokens: true, Links: "keep", Images: "keep", MaxChars: maxChars})
 	changed := false
 	for _, m := range r.Modifications {
-		if m.Kind != sanitize.KindNormalized {
+		if m.Kind != sanitize.KindNormalized && !strings.HasSuffix(m.Kind, "_found") {
 			addModification(mods, m)
 			changed = true
 		}

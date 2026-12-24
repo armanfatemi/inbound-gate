@@ -41,7 +41,7 @@ the agent at all.
 | Tampering in transit (gate to agent) | The envelope is signed with your delivery secret; consumers verify it. Use HTTPS for remote agents: the signature does not encrypt. |
 | Oversized and malformed bodies | Rejected with 413 or 400 before parsing; never partially parsed. |
 | Floods | Rate limits per source and client address, checked before the signature (429), and IP allow-lists (403). Cleaning work per field is bounded, and HTML is tokenized in linear time. |
-| Text a human cannot see | HTML comments, hidden elements, invisible and bidirectional Unicode, tag characters, variation-selector runs, chat-template role tokens and hidden Markdown are removed, and each removal is reported in the envelope's `modifications`. The starter policy quarantines any event where this happened. |
+| Text a human cannot see | HTML comments, hidden elements, invisible and bidirectional Unicode, tag characters, variation-selector runs, chat-template role tokens and hidden Markdown (comments, unused definitions and footnotes, titles) are removed, and each removal is reported in the envelope's `modifications`. The starter policy quarantines any event where this happened. |
 | Authored text posing as metadata | Adapters split each payload into `event.structural` (values the provider generated, such as numbers, ids and logins) and `untrusted` (anything a person typed, including issue titles, branch names and commit messages). Hidden characters are removed from structural values as well, and reported. Unknown GitHub fields are dropped. |
 | Trust confusion | Each field carries its own author and trust. `min_trust` is the lowest trust among all fields, so a maintainer's text never lends trust to an outsider's comment on it. |
 | Unreviewed events | Anything no rule matches goes to quarantine (`policy.default: quarantine`). Errors while evaluating a rule also quarantine. |
@@ -55,6 +55,29 @@ modelled on published attacks, and runs in CI.
 - **Visible instructions in untrusted text.** The gate passes them through.
   The `instruction-in-issue-title` fixture is delivered on purpose to make this
   explicit.
+- **Everything a reader might miss.** The sanitizer removes text that is not
+  displayed. It does not find text that is displayed but easy to overlook, or
+  that only one renderer hides:
+  - Collapsed `<details>`, text pushed away by blank lines or very long lines,
+    and image alt text (unless `strip_image_alt` is set).
+  - Words inside HTML tags or after a code fence's language, and links whose text
+    names another site. These are reported as [signals](config.md#sanitize), and
+    the starter policy delivers them.
+  - Link targets, one-word destinations of link definitions, and attributes such
+    as `id`, `class` and `data-*`, or any attribute of a tag that is not HTML.
+  - Text hidden by a stylesheet, by `<font color>`, or by matching a background
+    set on another element.
+  - Comments inside code blocks' own languages (Mermaid `%%`), and maths that
+    draws nothing (`\phantom`, white `\color`).
+  - Private use characters, homoglyphs, spaced-out role tokens and piles of
+    combining marks. They are visible, though perhaps not readable.
+  - Text concealed by terminal codes. The escape character is removed, which
+    makes the rest visible.
+  - A few bits per visible character: a script's own joiners, direction marks and
+    selectors are kept where spelling allows one.
+  - Definitions and footnotes in ambiguous nesting. The sanitizer does not
+    contain a full Markdown parser. Where it is unsure it removes, but unusual
+    mixes of lists, quotes and unclosed fences can still get one through.
 - **Paraphrased, translated, encoded or otherwise novel injections.** The
   optional detectors can score text, but no detector is a boundary: adaptive
   attackers rewrite until a classifier says yes. Use detector scores to route
