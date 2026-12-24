@@ -1,7 +1,9 @@
 package audit
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -18,6 +20,7 @@ type Metrics struct {
 	Delivery  *prometheus.CounterVec   // delivery attempts by result
 	Outbox    prometheus.Gauge         // envelopes waiting for delivery
 	Detector  *prometheus.HistogramVec // detector latency by detector
+	Notify    *prometheus.CounterVec   // quarantine alerts by target and result
 }
 
 // NewMetrics registers the gate's metrics.
@@ -52,9 +55,49 @@ func NewMetrics() *Metrics {
 			Help:    "Detector call latency.",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"detector", "result"}),
+		Notify: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gate_notifications_total",
+			Help: "Quarantine alert messages by target and result (sent, retry, failed).",
+		}, []string{"target", "result"}),
 	}
-	r.MustRegister(m.Requests, m.Decisions, m.Latency, m.Delivery, m.Outbox, m.Detector)
+	r.MustRegister(m.Requests, m.Decisions, m.Latency, m.Delivery, m.Outbox, m.Detector, m.Notify)
 	return m
+}
+
+// WatchQuarantine adds the gauges for held events. stats is called on every
+// scrape, so the numbers include changes made by the CLI, which writes to
+// the database from another process.
+func (m *Metrics) WatchQuarantine(stats func(context.Context) (held int, oldest time.Time, err error)) {
+	_ = m.Registry.Register(&heldCollector{stats: stats})
+}
+
+type heldCollector struct {
+	stats func(context.Context) (int, time.Time, error)
+}
+
+var (
+	heldDesc = prometheus.NewDesc("gate_quarantine_held", "Events held in quarantine.", nil, nil)
+	ageDesc  = prometheus.NewDesc("gate_quarantine_oldest_age_seconds", "How long the oldest held event has been waiting; 0 when none is.", nil, nil)
+)
+
+// Describe implements prometheus.Collector.
+func (c *heldCollector) Describe(ch chan<- *prometheus.Desc) { ch <- heldDesc; ch <- ageDesc }
+
+// Collect implements prometheus.Collector. If the database cannot be read
+// the gauges are left out rather than reported as zero.
+func (c *heldCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	held, oldest, err := c.stats(ctx)
+	if err != nil {
+		return
+	}
+	age := 0.0
+	if !oldest.IsZero() {
+		age = max(time.Since(oldest).Seconds(), 0)
+	}
+	ch <- prometheus.MustNewConstMetric(heldDesc, prometheus.GaugeValue, float64(held))
+	ch <- prometheus.MustNewConstMetric(ageDesc, prometheus.GaugeValue, age)
 }
 
 // Handler serves the metrics in Prometheus text format.

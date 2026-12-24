@@ -144,8 +144,8 @@ func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) {
 		if permanent(status) {
 			why = "agent rejected envelope: " + reason
 		}
-		env, eventType := quarantinedEnvelope(it.Envelope, why)
-		if qerr := d.Store.FailToQuarantine(ctx, it.EnvelopeID, eventType, why, env, d.Now()); qerr != nil {
+		env, info := quarantinedEnvelope(it.Envelope, why)
+		if qerr := d.Store.FailToQuarantine(ctx, it.EnvelopeID, info.eventType, why, env, d.Now()); qerr != nil {
 			d.Log.Error("move to quarantine", "envelope_id", it.EnvelopeID, "error", qerr)
 			// Never leave it due now: that would spin. Try again later.
 			if rerr := d.Store.Retry(ctx, it.EnvelopeID, attempt, d.Now().Add(d.Backoff(attempt)), reason); rerr != nil {
@@ -154,6 +154,7 @@ func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) {
 			return
 		}
 		rec.Stage, rec.Reason, rec.Action, rec.Envelope = audit.StageDeliveryFailed, why, string(envelope.ActionQuarantine), env
+		rec.EventType, rec.Rule, rec.MinTrust = info.eventType, info.rule, info.minTrust
 		d.Audit.Log(rec)
 		d.count("failed")
 		return
@@ -209,19 +210,28 @@ func permanent(status int) bool {
 	return true
 }
 
+// envelopeInfo is what the audit record of a failed delivery says about the
+// envelope.
+type envelopeInfo struct{ eventType, rule, minTrust string }
+
 // quarantinedEnvelope marks the stored envelope as quarantined, so an
 // operator reading it sees why. It returns the original bytes if they do
 // not decode.
-func quarantinedEnvelope(raw []byte, reason string) ([]byte, string) {
+func quarantinedEnvelope(raw []byte, reason string) ([]byte, envelopeInfo) {
 	var env envelope.Envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return raw, "unknown"
+		return raw, envelopeInfo{eventType: "unknown"}
 	}
+	trusts := make([]envelope.Trust, len(env.Untrusted))
+	for i, f := range env.Untrusted {
+		trusts[i] = f.Author.Trust
+	}
+	info := envelopeInfo{eventType: env.Event.Type, rule: env.Policy.Rule, minTrust: string(envelope.Lowest(trusts))}
 	env.Policy.Action = envelope.ActionQuarantine
 	env.Policy.Reason = reason
 	out, err := json.Marshal(env)
 	if err != nil {
-		return raw, env.Event.Type
+		return raw, info
 	}
-	return out, env.Event.Type
+	return out, info
 }

@@ -37,13 +37,14 @@ const (
 	StatusHeld      = "held"      // in quarantine
 	StatusReleased  = "released"  // released by an operator, queued for delivery
 	StatusDropped   = "dropped"   // dropped by policy or by an operator
+	StatusExpired   = "expired"   // held longer than quarantine.retention; text deleted
 	StatusRejected  = "rejected"  // failed an ingress or authentication check
 	StatusDuplicate = "duplicate" // already received
 	StatusError     = "error"     // internal failure; the sender was told to retry
 )
 
 // Statuses lists every status, in the order the UI shows them.
-var Statuses = []string{StatusDelivered, StatusPending, StatusRetrying, StatusReleased, StatusHeld, StatusDropped, StatusRejected, StatusDuplicate, StatusError}
+var Statuses = []string{StatusDelivered, StatusPending, StatusRetrying, StatusReleased, StatusHeld, StatusDropped, StatusExpired, StatusRejected, StatusDuplicate, StatusError}
 
 // ErrNotFound means no event has the given id.
 var ErrNotFound = errors.New("history: not found")
@@ -353,6 +354,12 @@ func (r *Recorder) apply(ctx context.Context, tx *sql.Tx, rec audit.Record) (int
 		if err != nil {
 			return 0, err
 		}
+	case audit.StageExpired:
+		// Expiry deletes the event's text, so its copy here goes as well.
+		_, err := tx.ExecContext(ctx, `UPDATE ui_events SET updated_at = ?, status = ?, status_reason = ?, envelope = NULL WHERE id = ?`, ms, status, reason, id)
+		if err != nil {
+			return 0, err
+		}
 	case audit.StageRejected, audit.StageDuplicate, audit.StageError:
 		// The row was just inserted with everything these stages carry.
 	default:
@@ -391,7 +398,7 @@ func nextStatus(cur, stage, action string) string {
 		}
 		return StatusHeld
 	case audit.StageDeliveryRetry:
-		if cur == StatusDelivered || cur == StatusHeld || cur == StatusDropped {
+		if cur == StatusDelivered || cur == StatusHeld || cur == StatusDropped || cur == StatusExpired {
 			return cur
 		}
 		return StatusRetrying
@@ -406,6 +413,8 @@ func nextStatus(cur, stage, action string) string {
 		return StatusReleased
 	case audit.StageDropped:
 		return StatusDropped
+	case audit.StageExpired:
+		return StatusExpired
 	case audit.StageRejected:
 		return StatusRejected
 	case audit.StageDuplicate:

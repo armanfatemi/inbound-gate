@@ -91,7 +91,9 @@ body is never stored.
 **Quarantine.** Held events, with why each is here, who wrote it and how
 much hidden content was removed. Release delivers the envelope marked as
 released by an operator; drop keeps the record but never delivers it. Both
-ask for confirmation on the page. Tabs show released and dropped events.
+ask for confirmation on the page. Tabs show released, dropped and expired
+events ([`quarantine.retention`](config.md#retention)); the text of an expired
+event is gone, its record stays.
 
 ![Quarantine page listing held events with the reason, author, trust and hidden content removed, and release and drop buttons](images/ui-quarantine.png)
 
@@ -136,7 +138,7 @@ what the history stores.
 
 The gate already writes an audit record at each stage of an event
 (received, decided, delivered, retried, failed, released, dropped,
-rejected). With the UI on, those records also go to a history in the
+expired, rejected). With the UI on, those records also go to a history in the
 gate's SQLite database, through a bounded queue written in batches, so
 decisions never wait for it. The UI is static files embedded in the binary
 plus a JSON API under `/ui/api/v1/`:
