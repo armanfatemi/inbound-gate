@@ -180,6 +180,7 @@ type Source struct {
 	Unmapped              string     `yaml:"unmapped"`
 	GitHub                GitHub     `yaml:"github"`
 	Slack                 Slack      `yaml:"slack"`
+	Linear                Linear     `yaml:"linear"`
 	SanitizeOverride      yaml.Node  `yaml:"sanitize"`
 	DeliverOverride       *struct {
 		URL string `yaml:"url"`
@@ -301,6 +302,7 @@ const (
 	KindGitHub  = "github"
 	KindGeneric = "generic"
 	KindSlack   = "slack"
+	KindLinear  = "linear"
 )
 
 var (
@@ -409,11 +411,14 @@ func (c *Config) applyDefaults() {
 			src.RateLimit.Burst = 100
 		}
 		if src.Unmapped == "" {
-			if src.Kind == KindGitHub || src.Kind == KindSlack {
+			if src.Kind == KindGitHub || src.Kind == KindSlack || src.Kind == KindLinear {
 				src.Unmapped = "drop"
 			} else {
 				src.Unmapped = "untrusted"
 			}
+		}
+		if src.Kind == KindLinear && src.Linear.Tolerance == 0 {
+			src.Linear.Tolerance = Duration(time.Minute)
 		}
 		sig := &src.Signature
 		if src.Kind == KindGeneric && sig.isHMAC() {
@@ -672,11 +677,11 @@ func LoopbackListen(addr string) bool {
 
 func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv func(string) string) {
 	switch src.Kind {
-	case KindGitHub, KindGeneric, KindSlack:
+	case KindGitHub, KindGeneric, KindSlack, KindLinear:
 	case "":
-		errs.add("%s: kind is required (github, slack or generic)", where)
+		errs.add("%s: kind is required (github, slack, linear or generic)", where)
 	default:
-		errs.add("%s: unknown kind %q (github, slack or generic)", where, src.Kind)
+		errs.add("%s: unknown kind %q (github, slack, linear or generic)", where, src.Kind)
 	}
 
 	key, err := secret(getenv, src.SecretEnv, src.SecretFile)
@@ -726,7 +731,7 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 		src.DeliverURL = src.DeliverOverride.URL
 	}
 
-	if src.Kind == KindGitHub || src.Kind == KindSlack {
+	if src.Kind == KindGitHub || src.Kind == KindSlack || src.Kind == KindLinear {
 		if src.Signature != (Signature{}) {
 			errs.add("%s: signature is set automatically for %s sources; remove it", where, src.Kind)
 		}
@@ -764,6 +769,7 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 	} else if src.Slack.TrustedUsers != nil || src.Slack.TrustedBots != nil || src.Slack.TeamTrust != nil {
 		errs.add("%s: the slack block only applies to slack sources", where)
 	}
+	resolveLinear(errs, where, src, c.Storage.DedupeWindow.D())
 
 	if src.Kind == KindGeneric {
 		if !src.Signature.isHMAC() {

@@ -31,6 +31,7 @@ type sourceView struct {
 	TrustedUsers    map[string]string `json:"trusted_users,omitempty"`
 	TrustedBots     map[string]string `json:"trusted_bots,omitempty"`
 	TeamTrust       map[string]string `json:"team_trust,omitempty"`
+	OwnApp          []string          `json:"own_app,omitempty"`
 	ExtraStructural []string          `json:"extra_structural,omitempty"`
 	EventType       *locatorView      `json:"event_type,omitempty"`
 	DeliveryID      *locatorView      `json:"delivery_id,omitempty"`
@@ -43,6 +44,7 @@ type signatureView struct {
 	Algorithm       string `json:"algorithm,omitempty"`
 	Encoding        string `json:"encoding,omitempty"`
 	TimestampHeader string `json:"timestamp_header,omitempty"`
+	TimestampField  string `json:"timestamp_field,omitempty"` // in the signed body
 	Tolerance       string `json:"tolerance,omitempty"`
 }
 
@@ -198,6 +200,11 @@ func viewSource(src *config.Source) sourceView {
 			v.Signature = &signatureView{Header: "X-Slack-Signature", Algorithm: "sha256", Encoding: "hex", TimestampHeader: "X-Slack-Request-Timestamp", Tolerance: "5m"}
 		}
 		v.TrustedUsers, v.TrustedBots, v.TeamTrust = src.Slack.TrustedUsers, src.Slack.TrustedBots, src.Slack.TeamTrust
+	case config.KindLinear:
+		if v.Signed {
+			v.Signature = &signatureView{Header: "Linear-Signature", Algorithm: "sha256", Encoding: "hex", TimestampField: "webhookTimestamp", Tolerance: shortDuration(src.Linear.Tolerance.D())}
+		}
+		v.TrustedUsers, v.TeamTrust, v.OwnApp = src.Linear.TrustedUsers, src.Linear.WorkspaceTrust, src.Linear.OwnApp
 	case config.KindGeneric:
 		sig := src.Signature
 		if len(src.Secrets) > 0 {

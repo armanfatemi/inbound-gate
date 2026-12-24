@@ -27,8 +27,8 @@ If you deploy the gate, you still have to:
 
 ## What the gate is for
 
-The gate sits between event sources (GitHub, Slack, or any signed JSON webhook
-through the generic adapter) and an agent. It is a boundary of a narrow kind:
+The gate sits between event sources (GitHub, Slack, Linear, or any signed JSON
+webhook through the generic adapter) and an agent. It is a boundary of a narrow kind:
 it makes sure that what reaches the agent is authentic, fresh, cleaned and
 labelled, and that a policy you wrote, not the payload, decides what reaches
 the agent at all.
@@ -49,7 +49,7 @@ the agent at all.
 | Authored text posing as metadata | Adapters split each payload into `event.structural` (values the provider generated, such as numbers, ids and logins) and `untrusted` (anything a person typed, including issue titles, branch names and commit messages). Hidden characters are removed from structural values as well, and reported. Unknown GitHub fields are dropped. |
 | Trust confusion | Each field carries its own author and trust. `min_trust` is the lowest trust among all fields, so a maintainer's text never lends trust to an outsider's comment on it. |
 | Unreviewed events | Anything no rule matches goes to quarantine (`policy.default: quarantine`). Errors while evaluating a rule also quarantine. |
-| Lost events | Decisions are committed to SQLite before the sender gets 202; delivery is retried with backoff and failed deliveries land in quarantine. |
+| Lost events | Decisions are committed to SQLite before the sender gets 202 (200 for Linear); delivery is retried with backoff and failed deliveries land in quarantine. |
 
 The [attack corpus](../testdata/attacks) has a fixture for each of these,
 modelled on published attacks, and runs in CI.
@@ -128,11 +128,20 @@ What it does not do:
 - **Slack content outside the event.** Earlier messages in a thread, file
   contents and linked pages are not in the envelope. An agent that reads them
   through the Slack API gets text the gate has not cleaned or labelled.
+- **Guests, other agents and API keys in a Linear workspace.** Linear events do
+  not mark guests or agents, so `linear.workspace_trust` covers them too. A
+  script that uses a person's API key writes as that person.
+- **Text mixed by Linear.** `promptContext` in an agent session is one string
+  with text by many people. The gate labels all of it `unknown` and cannot tell
+  a workspace's guidance from an imitation of it in an issue. Use the separate
+  fields.
+- **Captured Linear requests, if `linear.tolerance` is raised.** One that never
+  reached the gate can be delivered for that long. One that did is a duplicate.
 - **A compromised or malicious source.** If the provider itself, or someone
   holding the webhook secret, sends a crafted payload with valid signatures,
   structural values can lie. Trust comes from the provider's own fields (for
-  GitHub, `author_association` and your `trusted_users`; for Slack, only the ids
-  in your config).
+  GitHub, `author_association` and your `trusted_users`; for Slack and
+  Linear, only the ids in your config).
 - **Trusted authors.** A maintainer's account can be compromised, and a
   maintainer can paste untrusted text. Trust levels describe who wrote the text,
   not whether it is safe.

@@ -155,7 +155,7 @@ text is always NFC-normalised. Every change is reported per field in
 ```yaml
 sources:
   - id: github                # URL path /in/github; lowercase letters, digits, - and _
-    kind: github              # github, slack or generic
+    kind: github              # github, slack, linear or generic
     secret_env: GITHUB_WEBHOOK_SECRET
     allow_ips: []             # optional CIDR allow-list
     rate_limit: {per_second: 20, burst: 100}
@@ -332,6 +332,107 @@ unknown author. `app_rate_limited` arrives as an event of that type.
 **Not supported:** slash commands, buttons, shortcuts and modals. Slack sends
 them form-encoded, and the gate answers 415. Socket Mode does not use
 webhooks, so it cannot go through the gate.
+
+### Linear sources
+
+For [Linear's webhooks](https://linear.app/developers/webhooks), including
+[agent sessions](https://linear.app/developers/agent-interaction). See
+[linear.md](linear.md) for setting it up and for example rules.
+
+```yaml
+  - id: linear
+    kind: linear
+    secret_env: LINEAR_WEBHOOK_SECRET  # the webhook's signing secret
+    linear:
+      trusted_users:              # by user id; wins over workspace_trust
+        b5ea5f1f-8adc-4f52-b4bd-ab4e84cf51ba: member
+      workspace_trust:            # everyone else in a workspace, by organizationId
+        dc844923-f9a4-40a3-825c-dea7747e57d6: contributor
+      own_app:                    # this agent's app user id and OAuth client id
+        - a9e47000-1111-4111-8111-111111111111
+      tolerance: 1m               # default; how old webhookTimestamp may be
+    unmapped: drop                # drop (default for linear) or untrusted
+```
+
+**Built in.** The signature (`Linear-Signature` over the raw body), then the
+age of `webhookTimestamp` in that signed body. A request without a readable one
+is refused; the `Linear-Timestamp` header is not signed and not used. The clock
+may be at most a minute behind Linear's, whatever `tolerance` is. `tolerance`
+must be at least a minute shorter than `storage.dedupe_window`, so that a
+replay is always recognised. [linear.md](linear.md#late-events-and-retries)
+says when to raise it.
+
+The delivery id is `Linear-Delivery`. An event is also recognised by its signed
+body without `webhookTimestamp`, so a retry with a new time and a new id is
+still a duplicate. The gate answers Linear with `200` instead of `202`, because
+Linear counts any other status as a failure.
+
+**Event types** are the payload's `type` in lower case with underscores, a dot
+and its `action`: `issue.create`, `issue.update`, `issue.remove`,
+`comment.create`, `project_update.create`, `issue_label.create`,
+`reaction.create`, `issue_sla.breached`. Agent sessions are
+`agent_session.created` and `agent_session.prompted`. The unsigned
+`Linear-Event` header is not used.
+
+**Trust.** Linear sends no role with an event, so nobody is trusted until you
+say so. Names and emails are never used. A person gets their level in
+`trusted_users`, otherwise the workspace's in `workspace_trust`, otherwise
+`external`. `workspace_trust` includes guests and other agents, because events
+do not mark them. The person who triggered an event (`actor`) lends trust to a
+text only if the event shows that they wrote it:
+
+| Text | Author |
+|---|---|
+| Title, name, description and content of an issue, project, label, document or initiative, and the body of a project or initiative update, in its `create` event | The creator, if they are also the actor |
+| The same in any later event | `unknown`: others may have edited it, and the event does not say who |
+| A comment's body, now (`data.body`) and before an edit (`updatedFrom.body`) | The commenter. If someone else posted or edited it, the lower trust of the two |
+| Any of these, if the event shows it came from an integration, an app or an external user, or is synced with another service | The external user, `external`; or `unknown` if there is none. Never `trusted_users` or `workspace_trust` |
+| An issue made from a comment or a template | `unknown` |
+| Other old values in `updatedFrom` | `unknown` |
+| `agentActivity.content.body`: what someone wrote in the session | Who wrote it, by `trusted_users` only |
+| `agentSession.comment.body`, `previousComments[n].body` and other comments inside an event | The commenter, by `trusted_users` only: these do not say whether they came from outside |
+| `agentSession.issue.title` and `.description`, `guidance[n].body` | `unknown`: the event names no author |
+| `promptContext` | Always `unknown`: one string with text by many people |
+| Names of teams, labels, states, projects and cycles inside an event; `quotedText`; emoji names | `unknown`: members choose these |
+
+People's names and emails are left out. In `promptContext`, Linear's
+`<title>...</title>` and `<user id="...">...</user>` are rewritten with braces,
+as `{title}...{/title}`; the sanitizer would otherwise remove them as a hidden
+element and a chat role, and report hidden content in every session.
+
+**Structural values** are ids (`data.id`, `actor.id`, `organizationId`,
+`agentSession.id` and so on), `identifier` (`ENG-123`), team keys, times,
+numbers, and fixed words such as `data.state.type`, `data.health`,
+`data.integrationSourceType`, `agentSession.status` and `agentActivity.signal`.
+A value that does not have the exact form Linear documents for its key is not
+used. An issue's address contains its title, so `url` keeps only the fixed part:
+`https://linear.app/acme/issue/ENG-123`. Other addresses are left out. The gate
+adds:
+
+| Value | |
+|---|---|
+| `event.from_bot` | An app or integration triggered the event or wrote the comment. Always present. Linear may describe an agent as an ordinary user, so `false` does not prove a person. |
+| `event.from_this_app` | The agent itself did. Always present. For comments and project updates, also when someone else edits or resolves the agent's own. Outside agent events it is only ever `true` if `own_app` is set. |
+| `event.changed` | Names of the properties an update changed, such as `["title", "updatedAt"]`. Present for events with `data`. |
+
+An agent that comments where it also listens would trigger itself. Set
+`own_app` and drop its events first:
+
+```yaml
+    - name: own-events
+      when: source.kind == "linear" && event.structural["event.from_this_app"] == true
+      action: drop
+```
+
+Other values are present only when Linear sends them, and a rule that reads a
+missing key quarantines the event, so test for it first:
+`"agentActivity.signal" in event.structural && ...`. `sender` is empty for
+Linear; use `event.structural["actor.id"]`.
+
+**Other events** (cycles, customers, notifications and so on) work the same
+way, with `unknown` authors. Free-form data such as `metadata` and
+`syncedWith` is dropped; `unmapped: untrusted` delivers its text with an
+unknown author.
 
 ### Generic sources
 

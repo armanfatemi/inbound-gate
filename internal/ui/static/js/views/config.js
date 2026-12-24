@@ -17,7 +17,7 @@ function sourcePanel(src, count) {
     h("div", { class: "panel-head" },
       h("div", { class: "source-head" },
         h("h2", {}, src.id),
-        h("span", { class: "chip" }, { github: "GitHub", slack: "Slack" }[src.kind] || "Generic"),
+        h("span", { class: "chip" }, { github: "GitHub", slack: "Slack", linear: "Linear" }[src.kind] || "Generic"),
         h("span", { class: "endpoint" }, "POST " + src.path),
         src.signed ? h("span", { class: "chip good" }, icon("lock", 12), "Signed")
           : src.token_only ? h("span", { class: "chip warn" }, icon("alert", 12), "Token only: the body is not signed")
@@ -29,6 +29,7 @@ function sourcePanel(src, count) {
         sig ? ["Signature", h("span", {}, h("code", {}, sig.header), sig.algorithm ? ` ${sig.algorithm.toUpperCase()}` : "", sig.encoding ? `, ${sig.encoding}` : "",
           sig.scheme && sig.scheme !== "hmac" ? ` (${sig.scheme})` : "")] : ["Signature", "Not checked"],
         sig && sig.timestamp_header ? ["Timestamp", h("span", {}, h("code", {}, sig.timestamp_header), `, within ${sig.tolerance}`)]
+          : sig && sig.timestamp_field ? ["Timestamp", h("span", {}, h("code", {}, sig.timestamp_field), ` in the body, within ${sig.tolerance}`)]
           : sig && sig.tolerance ? ["Timestamp", `In the signature header, within ${sig.tolerance}`] : null,
         ["Rate limit", `${num(src.rate_limit.per_second)} per second per address, bursts of ${num(src.rate_limit.burst)}`],
         ["Allowed IPs", src.allow_ips.length ? src.allow_ips.map((ip) => h("code", {}, ip)) : "Any"],
@@ -47,6 +48,7 @@ function sourcePanel(src, count) {
         trustRow("Trusted users", src.trusted_users),
         trustRow("Trusted bots", src.trusted_bots),
         trustRow("Trust by workspace", src.team_trust),
+        src.own_app && src.own_app.length ? ["This agent's ids", src.own_app.map((id) => h("code", {}, id))] : null,
         src.extra_structural && src.extra_structural.length ? ["Extra structural", src.extra_structural.map((p) => h("code", {}, p))] : null,
       ]))),
     src.fields && src.fields.length ? h("div", { class: "table-wrap" }, h("table", { class: "data", "aria-label": `Field mapping for ${src.id}` },
