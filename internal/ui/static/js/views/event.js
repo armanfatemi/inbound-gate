@@ -17,7 +17,7 @@ function stageTone(st) {
     case "delivery_retry": return "held";
     case "delivery_failed": case "rejected": case "error": return "rejected";
     case "released": return "pending";
-    case "dropped": return "dropped";
+    case "dropped": case "expired": return "dropped";
     case "duplicate": return "duplicate";
   }
   return "";
@@ -82,7 +82,9 @@ function fieldsPanel(d, env) {
     hint: `${fields.length} ${fields.length === 1 ? "field" : "fields"} written by people, shown after cleaning`,
   },
   stored ? null : h("div", { class: "callout", css: { margin: "12px 16px 4px" } }, icon("lock", 16),
-    h("div", { class: "body" }, h("b", {}, "Text is not stored."), h("p", {}, "ui.store_content is off, so the history keeps field names, authors and what was removed, but not the text."))),
+    h("div", { class: "body" }, h("b", {}, "Text is not stored."), h("p", {}, d.status === "expired"
+      ? "The event expired in quarantine, so its text was deleted. Field names, authors and what was removed are kept."
+      : "ui.store_content is off, so the history keeps field names, authors and what was removed, but not the text."))),
   fields.map((f) => {
     const author = f.author && typeof f.author === "object" ? f.author : { id: f.author, trust: f.trust };
     const isRedacted = f.redacted || redacted.has(f.name);

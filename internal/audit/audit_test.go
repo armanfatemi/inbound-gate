@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -93,5 +94,32 @@ func TestMetricsHandler(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics missing %q", want)
 		}
+	}
+}
+
+func TestQuarantineGauges(t *testing.T) {
+	held, oldest, err := 3, time.Now().Add(-time.Hour), error(nil)
+	m := NewMetrics()
+	stats := func(context.Context) (int, time.Time, error) { return held, oldest, err }
+	m.WatchQuarantine(stats)
+	m.WatchQuarantine(stats) // a second registration is ignored
+	scrape := func() string {
+		rec := httptest.NewRecorder()
+		m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+		if rec.Code != 200 {
+			t.Fatalf("scrape: %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if b := scrape(); !strings.Contains(b, "gate_quarantine_held 3\n") || !strings.Contains(b, "gate_quarantine_oldest_age_seconds 360") {
+		t.Fatal("gauges missing")
+	}
+	held, oldest = 0, time.Time{}
+	if b := scrape(); !strings.Contains(b, "gate_quarantine_held 0\n") || !strings.Contains(b, "gate_quarantine_oldest_age_seconds 0\n") {
+		t.Fatal("empty quarantine should read 0")
+	}
+	err = errors.New("locked")
+	if b := scrape(); strings.Contains(b, "gate_quarantine_held ") || !strings.Contains(b, "gate_outbox_depth") {
+		t.Fatal("an unreadable database must not read as an empty quarantine")
 	}
 }

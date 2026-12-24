@@ -115,6 +115,10 @@ registerView({
             h("dt", {}, "Timeout"), h("dd", {}, d.timeout),
             h("dt", {}, "Attempts"), h("dd", {}, `${d.max_attempts}, then quarantine`),
             h("dt", {}, "Signing"), h("dd", {}, d.signing_keys > 1 ? "Two secrets (rotation in progress)" : "One secret"))),
+          panel("Quarantine", {}, h("dl", { class: "kv" },
+            h("dt", {}, "Held events"), h("dd", {}, cfg.quarantine.retention ? `Expire after ${cfg.quarantine.retention}` : "Kept until someone acts"),
+            h("dt", {}, "Alerts"), h("dd", {}, cfg.quarantine.alerts.length
+              ? cfg.quarantine.alerts.map((a) => h("span", { class: "chip" }, `${a.name} (${a.format})`)) : "Off"))),
           panel("Detectors", {}, cfg.detectors.length ? h("dl", { class: "kv" }, cfg.detectors.map((x) => [
             h("dt", {}, x.name),
             h("dd", {}, h("span", { class: "chip" }, x.transport), h("code", {}, x.target), h("span", { class: "muted" }, `${x.timeout}, on error ${x.on_error}`)),

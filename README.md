@@ -137,8 +137,11 @@ source.
   with time-outs and fail-open or fail-closed behaviour.
 - **Reliable delivery**: decisions are committed before the sender gets `202`;
   signed delivery with retries; failures go to quarantine.
-- **Quarantine** you can list, inspect, release or drop from the CLI or an
-  authenticated admin API.
+- **Quarantine** you can list, inspect, release or drop, one event or many at
+  once, from the CLI, or one at a time through an authenticated admin API.
+  Optional alerts to Slack or any HTTP endpoint when events are held (metadata
+  only), and an optional time limit after which held events expire. See
+  [config.md](docs/config.md#quarantine).
 - **Web UI** (optional) on the admin listener: live events, what the policy
   decided and whether the agent got each one, the full cleaned envelope,
   release and drop for held events, and a read-only view of sources and
@@ -172,7 +175,7 @@ source.
 | `gate validate` | Check a config and print its routes and rules. |
 | `gate test` | Run a payload through the gate without side effects. |
 | `gate check` | Decide on the event of a GitHub Actions run, without a server. |
-| `gate quarantine list\|show\|release\|drop` | Work with held events. |
+| `gate quarantine list\|show\|release\|drop` | Work with held events, by id or by filter. |
 | `gate send` | Sign a payload as a source would and post it, for local testing. |
 | `gate init` | Print a starter config. |
 
