@@ -127,6 +127,10 @@ What it does not do:
   trusted person's issue and that person edits it again, the text counts as
   the trusted person's. For titles, GitLab does not even name the latest
   editor; the gate assumes whoever last changed the issue.
+- **Cloned GitLab issues.** Whoever clones an issue becomes the author of its
+  text. The gate recognises a clone when it is opened and treats the text as
+  `unknown`, but later events about it do not show that it is one. Text that a
+  trusted person cloned from a stranger's issue then counts as theirs.
 - **GitLab branches made by others.** A merge request's source branch name has
   the trust of the merge request's author, who chose the branch but may not
   have named it.

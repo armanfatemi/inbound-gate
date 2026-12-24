@@ -82,6 +82,17 @@ func (c *Config) resolveQuarantine(errs *errList, getenv func(string) string) {
 					errs.add("%s: use a different secret from deliver's; whoever receives alerts could otherwise forge envelopes to your agent", where)
 				}
 			}
+			for _, name := range c.DestinationNames() {
+				d := c.Destinations[name]
+				if d == nil || d.SecretEnv == "" && d.SecretFile == "" {
+					continue // it uses deliver's
+				}
+				for _, k := range d.Keys {
+					if key != nil && bytes.Equal(k, key) {
+						errs.add("%s: use a different secret from destination %q; whoever receives alerts could otherwise forge envelopes to that agent", where, name)
+					}
+				}
+			}
 			t.Key = key
 		default:
 			errs.add("%s: format must be json or slack", where)

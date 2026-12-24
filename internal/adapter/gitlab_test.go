@@ -490,3 +490,26 @@ func TestGitLabMalformed(t *testing.T) {
 		}
 	}
 }
+
+// Cloning an issue makes the person who clones it the author of words someone
+// else may have written. An issue that is new and yet already updated is such
+// a copy.
+func TestGitLabCopiedIssue(t *testing.T) {
+	for _, kind := range []string{"issue.open", "work_item.open"} {
+		doc := gitlabFixture(t, kind)
+		at(doc, "user")["id"] = 101
+		attrs := at(doc, "object_attributes")
+		attrs["author_id"], attrs["updated_by_id"] = 101, 101
+		attrs["title"], attrs["description"] = "Copied title", "Copied text"
+		ev := mustAdaptGitLab(t, doc)
+		for _, f := range []string{"object_attributes.title", "object_attributes.description"} {
+			if got := trustOfField(ev, f); got != envelope.TrustUnknown {
+				t.Errorf("%s: %s of a cloned issue has trust %s", kind, f, got)
+			}
+		}
+		attrs["updated_by_id"] = nil
+		if got := trustOfField(mustAdaptGitLab(t, doc), "object_attributes.title"); got != envelope.TrustMember {
+			t.Errorf("%s: title of a new issue has trust %s", kind, got)
+		}
+	}
+}
