@@ -273,9 +273,11 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 		if !trust.Valid() {
 			trust = envelope.TrustUnknown
 		}
+		name := cleanLabel(f.Name, maxNameChars, &r.Modifications)
+		author := cleanLabel(f.Author, maxAuthorChars, &r.Modifications)
 		env.Untrusted = append(env.Untrusted, envelope.Field{
-			Name:           f.Name,
-			Author:         envelope.Author{ID: f.Author, Trust: trust},
+			Name:           name,
+			Author:         envelope.Author{ID: author, Trust: trust},
 			Text:           r.Text,
 			OriginalSHA256: hex.EncodeToString(osum[:]),
 			Modifications:  r.Modifications,
@@ -300,18 +302,17 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 		Fields: env.Untrusted, Detectors: env.Detectors, BodyBytes: len(in.Body),
 	})
 	if len(failedClosed) > 0 && d.Action == envelope.ActionDeliver {
-		// Keep the destination the policy chose, so a release goes there.
-		d = policy.Decision{Rule: "detector-error", Action: envelope.ActionQuarantine, To: d.To,
+		// Keep the destination and redactions the policy chose, so a release
+		// sends the same thing to the same place.
+		d = policy.Decision{Rule: "detector-error", Action: envelope.ActionQuarantine, To: d.To, Redact: d.Redact,
 			Reason: "detector failed with on_error: quarantine: " + strings.Join(failedClosed, ", ")}
 	}
 	env.Policy = envelope.Decision{Rule: d.Rule, Action: d.Action, Reason: d.Reason}
-	if d.Action == envelope.ActionDeliver {
-		for i := range env.Untrusted {
-			if policy.Matches(d.Redact, env.Untrusted[i].Name) {
-				env.Untrusted[i].Text = ""
-				env.Untrusted[i].Redacted = true
-				env.Policy.Redacted = append(env.Policy.Redacted, env.Untrusted[i].Name)
-			}
+	for i := range env.Untrusted {
+		if policy.Matches(d.Redact, env.Untrusted[i].Name) {
+			env.Untrusted[i].Text = ""
+			env.Untrusted[i].Redacted = true
+			env.Policy.Redacted = append(env.Policy.Redacted, env.Untrusted[i].Name)
 		}
 	}
 

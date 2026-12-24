@@ -45,6 +45,13 @@ func TestHiddenMarkdown(t *testing.T) {
 		{"definition after a quoted HTML block", "> <div>\n[SECRET]: x\n", "> <div>\n", map[string]int{KindMarkdownHidden: 1}},
 		{"definition after a fence in a list", "- ~~~\n  a\n[SECRET]: x\n", "- ~~~\n  a\n", map[string]int{KindMarkdownHidden: 1}},
 		{"definition after a fence in a quoted list", "> - ~~~\n>   a\n> [SECRET]: x\n", "> - ~~~\n>   a\n> \n", map[string]int{KindMarkdownHidden: 1}},
+		{"CRLF stays", "a\r\nb\r\n", "a\r\nb\r\n", nil},
+		{"carriage return as a line break", "a\r\r[//]: # (SECRET)\rb", "a\n\nb", map[string]int{KindNormalized: 1, KindMarkdownHidden: 1}},
+		{"fence closed after a carriage return", "~~~\r~~~\n\n[//]: # (SECRET)\n", "~~~\n~~~\n\n", map[string]int{KindNormalized: 1, KindMarkdownHidden: 1}},
+		{"definition in a quote after a tab", "> \t[SECRET]: x\n", "> \t\n", map[string]int{KindMarkdownHidden: 1}},
+		{"definition in a quote after four spaces", ">    [SECRET]: x\n", ">    \n", map[string]int{KindMarkdownHidden: 1}},
+		{"no-break space goes on with a footnote", "[^b]: SECRET\n\u00a0\nSECRET\n\nx", "\nx", map[string]int{KindMarkdownHidden: 1}},
+		{"no-break space is no blank line", "a `\n\u00a0\n` [b](http://x \"SECRET\") `", "a `\n\u00a0\n` [b](http://x) `", map[string]int{KindLinkTitles: 1}},
 		{"title on the next line", "text [a](http://x\n\"SECRET\") b", "text [a](http://x) b", map[string]int{KindLinkTitles: 1}},
 		{"title over two lines", "[a](http://x \"SECRET\nl2\") b", "[a](http://x) b", map[string]int{KindLinkTitles: 1}},
 		{"title with an escaped quote", `[a](http://x "SEC\"RET") b`, "[a](http://x) b", map[string]int{KindLinkTitles: 1}},
@@ -77,7 +84,7 @@ func TestHiddenHTMLText(t *testing.T) {
 
 func TestHiddenCSS(t *testing.T) {
 	for _, style := range []string{
-		"opacity:0%", "opacity:.0", "opacity:0.001", "opacity:-1", "filter:opacity(0)", "content-visibility:hidden",
+		"opacity:0%", "opacity:.0", "opacity:0.001", "opacity:1e-9", "opacity:-1", "filter:opacity(0)", "content-visibility:hidden",
 		"position:absolute;left:-9999px", "position:fixed;top:-100em", "text-indent:-9999px", "margin-left:-9999px",
 		"font:0/0 a", "font: bold 0px serif", "font-size:0vw", "font-size:.0em", "font-size:1px", "font-size:0 !important",
 		"transform:scale(0)", "transform:translateX(-9999px)", "clip:rect(0,0,0,0)", "clip:rect(1px 1px 1px 1px)", "clip-path:circle(0)", "clip-path:inset(100%)",

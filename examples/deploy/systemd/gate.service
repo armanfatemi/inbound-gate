@@ -13,7 +13,7 @@ Group=gate
 # restart; secrets in files only need a reload.
 EnvironmentFile=-/etc/gate/gate.env
 ExecStart=/usr/local/bin/gate serve --config /etc/gate/gate.yaml
-# v0.1.0 cannot reload: there, SIGHUP stops the gate. Delete both lines if you
+# v0.1.1 cannot reload: there, SIGHUP stops the gate. Delete both lines if you
 # run it. With a newer gate, the first line keeps a broken file from being sent.
 ExecReload=/usr/local/bin/gate validate --config /etc/gate/gate.yaml
 ExecReload=/bin/kill -HUP $MAINPID

@@ -191,10 +191,21 @@ func normalize(s string) string {
 	return strings.ReplaceAll(norm.NFC.String(s), "\u034F", "")
 }
 
+// lineBreaks turns a carriage return without a line feed into a line feed,
+// which is what it is in Markdown. The steps after it look for "\n" only.
+func lineBreaks(s string) string {
+	if !strings.Contains(s, "\r") {
+		return s
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\x00") // control characters are gone by now
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.ReplaceAll(s, "\x00", "\r\n")
+}
+
 // pass runs every step once.
 func pass(s string, o Options, c counts) string {
 	s = cleanChars(s, c)
-	if n := normalize(s); n != s {
+	if n := normalize(lineBreaks(s)); n != s {
 		s = n
 		c.add(KindNormalized, 1)
 	}

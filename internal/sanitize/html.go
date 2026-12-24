@@ -316,7 +316,7 @@ func fallbackLimit(s string, pos int, closed bool) int {
 			break
 		}
 		i += n + 1
-		if i < len(s) && strings.TrimSpace(s[i:lineEnd(s, i)]) == "" {
+		if i < len(s) && blank(s[i:lineEnd(s, i)]) {
 			return i - 1
 		}
 	}

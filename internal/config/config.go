@@ -826,6 +826,7 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 			}
 		}
 	}
+	checkReplayWindow(errs, where, src, c.Storage.DedupeWindow.D())
 }
 
 // validateHMAC checks a signature described key by key.
