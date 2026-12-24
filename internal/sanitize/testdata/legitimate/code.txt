@@ -1,0 +1,16 @@
+let xs = input |> List.map f <| g |> h
+Map<String, List<User>> users = new HashMap<>();
+fn main() -> Result<System> { Vec::<User>::new() }
+if a < b && c > d || x<y then z
+std::vector<int> v; std::map<string, int> m; <T>(x: T) => x
+kubectl get <pod> -n <namespace>
+Run `<img src="a.png" title="A picture">` to reproduce.
+Usage: tool [OPTIONS] [ARGS]... [FILE]
+[ERROR] could not open file: [Errno 2]
+arr[i](x) and `handlers[name](event, "text")`
+Use <https://example.com/a/b?c=d> or <path/to/file>, mail <dev@example.com>
+<project name="Checkout flow"><team name="Core"/></project>
+SELECT * FROM t WHERE a <> b;
+regex: ^[^:]+: (.*)$ and [^abc]
+costs $5 and 100% of `$HOME`
+@&#8203;octocat updated [`v1.2`](https://redirect.example.com/x)

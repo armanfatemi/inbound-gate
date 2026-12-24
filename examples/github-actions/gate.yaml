@@ -1,0 +1,36 @@
+# Policy for gating an agent inside GitHub Actions. Copy to
+# .github/gate/gate.yaml. This mode needs no server, storage, deliver or
+# secret settings. Reference: docs/github-actions.md and docs/config.md.
+
+sources:
+  - id: github
+    kind: github
+    github:
+      trusted_users: {}            # for example {dependabot[bot]: collaborator}
+
+policy:
+  default: quarantine
+  rules:
+    - name: hidden-content
+      when: hidden_content
+      action: quarantine
+      reason: text contained hidden content
+
+    - name: trusted-authors
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+
+    # A collaborator comments on an outsider's issue: deliver the comment,
+    # without the outsider's text.
+    - name: collaborator-comment
+      when: >-
+        event.type == "issue_comment.created" &&
+        fields.exists(f, f.name == "comment.body" && trust_at_least(f.trust, "collaborator"))
+      action: deliver
+      redact: ["issue.title", "issue.body"]
+
+    # Runs started by hand or on a timer carry no authored text, so no trust
+    # rule matches them. Uncomment to deliver them.
+    # - name: manual-and-scheduled
+    #   when: event.type in ["workflow_dispatch", "schedule"]
+    #   action: deliver

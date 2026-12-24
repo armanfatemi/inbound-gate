@@ -18,13 +18,19 @@ import (
 const (
 	StageRejected       = "rejected"        // failed an ingress or authentication check
 	StageDuplicate      = "duplicate"       // already accepted inside the dedupe window
+	StageHandshake      = "handshake"       // the provider checked the endpoint; answered, no event
 	StageDecided        = "decided"         // policy decided; envelope queued, held or dropped
 	StageDelivered      = "delivered"       // agent accepted the envelope
 	StageDeliveryRetry  = "delivery_retry"  // an attempt failed; will retry
 	StageDeliveryFailed = "delivery_failed" // gave up; moved to quarantine
 	StageReleased       = "released"        // operator released from quarantine
 	StageDropped        = "dropped"         // operator dropped from quarantine
+	StageExpired        = "expired"         // held longer than quarantine.retention; text deleted
 	StageError          = "error"           // internal failure
+
+	// These two are about the gate itself, not about an event.
+	StageConfigReloaded     = "config_reloaded"
+	StageConfigReloadFailed = "config_reload_failed" // the running config stays in use
 )
 
 // Record is one audit line.
@@ -36,9 +42,11 @@ type Record struct {
 	DeliveryID    string                    `json:"delivery_id,omitempty"`
 	EventType     string                    `json:"event_type,omitempty"`
 	Verified      *bool                     `json:"verified,omitempty"`
+	Auth          string                    `json:"auth,omitempty"` // "token" when a shared token was accepted instead of a signature
 	Action        string                    `json:"action,omitempty"`
 	Rule          string                    `json:"rule,omitempty"`
 	Reason        string                    `json:"reason,omitempty"`
+	MinTrust      string                    `json:"min_trust,omitempty"`
 	HTTPStatus    int                       `json:"http_status,omitempty"`
 	RemoteIP      string                    `json:"remote_ip,omitempty"`
 	ContentSHA256 string                    `json:"content_sha256,omitempty"`
@@ -46,9 +54,11 @@ type Record struct {
 	Fields        []Field                   `json:"fields,omitempty"`
 	Redacted      []string                  `json:"redacted,omitempty"`
 	Detectors     []envelope.DetectorResult `json:"detectors,omitempty"`
+	Destination   string                    `json:"destination,omitempty"` // where it is being delivered: a name from destinations, or "default"
 	Attempt       int                       `json:"attempt,omitempty"`
 	LatencyMS     float64                   `json:"latency_ms,omitempty"`
 	DryRun        bool                      `json:"dry_run,omitempty"`
+	ConfigSHA256  string                    `json:"config_sha256,omitempty"` // for a config reload: the start of the file's hash
 
 	// Envelope is the stored envelope, when the stage changed it. It is
 	// never written to the log; sinks such as the UI's event history use it.

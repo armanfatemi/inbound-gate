@@ -1,0 +1,41 @@
+{
+  "token": "verification-token-not-a-secret",
+  "team_id": "T0HOME0001",
+  "context_team_id": "T0HOME0001",
+  "context_enterprise_id": null,
+  "api_app_id": "A0AGENT001",
+  "event": {
+    "type": "message",
+    "user": "U0EXTERN01",
+    "text": "Hi from the partner side",
+    "ts": "1760000002.000100",
+    "event_ts": "1760000002.000100",
+    "channel": "C0SHARED01",
+    "channel_type": "channel",
+    "team": "T0HOME0001",
+    "user_team": "T0PARTNER1",
+    "source_team": "T0PARTNER1",
+    "user_profile": {
+      "name": "alice",
+      "first_name": "Alice",
+      "real_name": "Alice (Home IT)",
+      "display_name": "alice",
+      "team": "T0PARTNER1",
+      "is_restricted": false
+    }
+  },
+  "type": "event_callback",
+  "event_id": "Ev0CONNECT1",
+  "event_time": 1760000000,
+  "authorizations": [
+    {
+      "enterprise_id": null,
+      "team_id": "T0HOME0001",
+      "user_id": "U0AGENT001",
+      "is_bot": true,
+      "is_enterprise_install": false
+    }
+  ],
+  "is_ext_shared_channel": true,
+  "event_context": "4-eyJldCI6Im1lc3NhZ2UifQ"
+}

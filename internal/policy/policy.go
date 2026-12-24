@@ -40,6 +40,7 @@ type Decision struct {
 	Rule   string
 	Action envelope.Action
 	Reason string
+	To     string           // named destination, or "" for the default; deliver only
 	Redact []*regexp.Regexp // field-name patterns to redact; deliver only
 }
 
@@ -65,11 +66,17 @@ func HiddenKind(kind string) bool {
 	return false
 }
 
+// ErrorReason starts the reason of a decision made because a rule failed to
+// evaluate. What follows can quote the value the rule failed on, including
+// authored text.
+const ErrorReason = "policy error: "
+
 type rule struct {
 	name   string
 	prg    cel.Program // nil means always matches
 	action envelope.Action
 	reason string
+	to     string
 	redact []*regexp.Regexp
 }
 
@@ -120,7 +127,7 @@ func Compile(p config.Policy, detectorNames []string) (*Engine, error) {
 	e := &Engine{def: envelope.Action(p.Default), detectors: detectorNames}
 	var problems []string
 	for i, r := range p.Rules {
-		cr := rule{name: r.Name, action: envelope.Action(r.Action), reason: r.Reason}
+		cr := rule{name: r.Name, action: envelope.Action(r.Action), reason: r.Reason, to: r.To}
 		where := fmt.Sprintf("policy.rules[%d] (%s)", i, r.Name)
 		if strings.TrimSpace(r.When) != "" {
 			ast, iss := env.Compile(r.When)
@@ -184,17 +191,17 @@ func (e *Engine) Decide(in Input) Decision {
 		if r.prg != nil {
 			out, _, err := r.prg.Eval(act)
 			if err != nil {
-				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: "policy error: " + err.Error()}
+				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: ErrorReason + err.Error()}
 			}
 			b, ok := out.Value().(bool)
 			if !ok {
-				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: fmt.Sprintf("policy error: when gave %v, not true or false", out.Value())}
+				return Decision{Rule: r.name, Action: envelope.ActionQuarantine, Reason: ErrorReason + fmt.Sprintf("when gave %v, not true or false", out.Value())}
 			}
 			if !b {
 				continue
 			}
 		}
-		return Decision{Rule: r.name, Action: r.action, Reason: r.reason, Redact: r.redact}
+		return Decision{Rule: r.name, Action: r.action, Reason: r.reason, To: r.to, Redact: r.redact}
 	}
 	return Decision{Rule: DefaultRule, Action: e.def, Reason: "no rule matched"}
 }
@@ -259,7 +266,7 @@ func (e *Engine) activation(in Input) map[string]any {
 
 	return map[string]any{
 		"source": map[string]any{
-			"id": in.Source.ID, "kind": in.Source.Kind, "verified": in.Source.Verified, "delivery_id": in.Source.DeliveryID,
+			"id": in.Source.ID, "kind": in.Source.Kind, "verified": in.Source.Verified, "auth": in.Source.Auth, "delivery_id": in.Source.DeliveryID,
 		},
 		"event":          map[string]any{"type": in.EventType, "structural": structural},
 		"sender":         sender,

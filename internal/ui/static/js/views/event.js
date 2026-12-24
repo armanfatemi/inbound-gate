@@ -17,7 +17,7 @@ function stageTone(st) {
     case "delivery_retry": return "held";
     case "delivery_failed": case "rejected": case "error": return "rejected";
     case "released": return "pending";
-    case "dropped": return "dropped";
+    case "dropped": case "expired": return "dropped";
     case "duplicate": return "duplicate";
   }
   return "";
@@ -27,7 +27,7 @@ function stageText(st, d) {
   switch (st.stage) {
     case "received":
       if (d.status === "rejected" || d.status === "error") return `${d.body_bytes ? bytes(d.body_bytes) + " " : ""}from ${d.remote_ip || "an unknown address"}`;
-      return [d.verified === true ? "Signature verified" : d.verified === false ? "Unsigned source (insecure_allow_unsigned)" : null,
+      return [d.verified === true ? "Signature verified" : d.verified === false ? "Body not signed (unsigned or token source)" : null,
         d.body_bytes ? bytes(d.body_bytes) : null, d.remote_ip ? "from " + d.remote_ip : null].filter(Boolean).join(", ");
     case "decided": {
       const a = ACTION[st.action];
@@ -38,7 +38,7 @@ function stageText(st, d) {
     case "delivery_retry": return `Attempt ${st.attempt}: ${st.reason || "failed"}. The gate will retry.`;
     case "delivery_failed": return st.reason || "";
     case "rejected": return `HTTP ${st.http_status}: ${st.reason}. Nothing was forwarded or stored.`;
-    case "duplicate": return "Already received inside the dedupe window; the sender got 202 and nothing else happened.";
+    case "duplicate": return "Already received inside the dedupe window; the sender was told it was accepted and nothing else happened.";
     default: return st.reason || "";
   }
 }
@@ -82,7 +82,9 @@ function fieldsPanel(d, env) {
     hint: `${fields.length} ${fields.length === 1 ? "field" : "fields"} written by people, shown after cleaning`,
   },
   stored ? null : h("div", { class: "callout", css: { margin: "12px 16px 4px" } }, icon("lock", 16),
-    h("div", { class: "body" }, h("b", {}, "Text is not stored."), h("p", {}, "ui.store_content is off, so the history keeps field names, authors and what was removed, but not the text."))),
+    h("div", { class: "body" }, h("b", {}, "Text is not stored."), h("p", {}, d.status === "expired"
+      ? "The event expired in quarantine, so its text was deleted. Field names, authors and what was removed are kept."
+      : "ui.store_content is off, so the history keeps field names, authors and what was removed, but not the text."))),
   fields.map((f) => {
     const author = f.author && typeof f.author === "object" ? f.author : { id: f.author, trust: f.trust };
     const isRedacted = f.redacted || redacted.has(f.name);
@@ -147,7 +149,7 @@ function requestPanel(d) {
       row("Source", h("a", { href: `#/events?source=${encodeURIComponent(d.source)}` }, d.source)),
       row("Envelope", d.envelope_id ? [h("code", { title: d.envelope_id }, short(d.envelope_id)), copyButton(d.envelope_id, "Copy envelope id")] : null),
       row("Delivery id", d.delivery_id ? [h("code", { title: d.delivery_id }, short(d.delivery_id)), copyButton(d.delivery_id, "Copy delivery id")] : null),
-      row("Signature", d.verified === true ? h("span", { class: "chip good" }, icon("check", 12), "Verified") : d.verified === false ? h("span", { class: "chip warn" }, "Unsigned source") : null),
+      row("Signature", d.verified === true ? h("span", { class: "chip good" }, icon("check", 12), "Verified") : d.verified === false ? h("span", { class: "chip warn" }, "Not signed") : null),
       row("From", d.remote_ip),
       row("Body", d.body_bytes ? bytes(d.body_bytes) : null),
       row("Content hash", d.content_sha256 ? [h("code", { title: "SHA-256 of the raw body: " + d.content_sha256 }, short(d.content_sha256)), copyButton(d.content_sha256, "Copy hash")] : null),
@@ -163,7 +165,8 @@ async function act(kind, d, reload) {
     body: releasing
       ? "The gate will deliver the envelope to your agent, marked as released by an operator. The agent still sees every field as untrusted."
       : "The event will not be delivered. Its record stays in quarantine for the audit trail.",
-    detail: h("div", { class: "chips" }, h("span", { class: "chip" }, d.event_type), h("code", {}, d.envelope_id)),
+    detail: h("div", { class: "chips" }, h("span", { class: "chip" }, d.event_type), h("code", {}, d.envelope_id),
+      releasing ? h("span", { class: "chip" }, "to " + ((d.quarantine && d.quarantine.destination) || "default")) : null),
     confirmLabel: releasing ? "Release and deliver" : "Drop event",
     tone: releasing ? "release" : "danger",
   });

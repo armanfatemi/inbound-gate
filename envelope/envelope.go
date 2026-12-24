@@ -37,9 +37,13 @@ type Envelope struct {
 
 // Source describes where the event came from.
 type Source struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Verified   bool   `json:"verified"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// Verified means a signature over the body was checked and matched.
+	Verified bool `json:"verified"`
+	// Auth is "token" when the sender presented a shared token instead of a
+	// signature: Verified is then false, because nothing covers the body.
+	Auth       string `json:"auth,omitempty"`
 	DeliveryID string `json:"delivery_id,omitempty"`
 }
 

@@ -83,6 +83,7 @@ export const STATUS = {
   released: { label: "Released", tone: "pending", help: "Released by an operator and queued for delivery." },
   held: { label: "Held", tone: "held", help: "In quarantine, waiting for review." },
   dropped: { label: "Dropped", tone: "dropped", help: "Discarded by policy or by an operator." },
+  expired: { label: "Expired", tone: "dropped", help: "Held longer than quarantine.retention; never delivered, and its text was deleted." },
   rejected: { label: "Rejected", tone: "rejected", help: "Failed a check before any decision; nothing was forwarded." },
   duplicate: { label: "Duplicate", tone: "duplicate", help: "Already received inside the dedupe window." },
   error: { label: "Error", tone: "rejected", help: "Internal failure; the sender was asked to retry." },
@@ -102,6 +103,7 @@ export const STAGE = {
   delivery_failed: { label: "Delivery failed, moved to quarantine", icon: "alert" },
   released: { label: "Released by an operator", icon: "release" },
   dropped: { label: "Dropped by an operator", icon: "drop" },
+  expired: { label: "Expired in quarantine", icon: "clock" },
   rejected: { label: "Rejected", icon: "x" },
   duplicate: { label: "Duplicate, ignored", icon: "copy" },
   error: { label: "Internal error", icon: "alert" },
@@ -131,6 +133,8 @@ const MODS = {
   role_tokens_removed: ["chat role token removed", "chat role tokens removed"],
   angle_brackets_escaped: ["angle brackets escaped (hostile input)", "angle brackets escaped (hostile input)"],
   truncated: ["character cut (length limit)", "characters cut (length limit)"],
+  unrendered_text_found: ["text some renderers hide, kept", "texts some renderers hide, kept"],
+  link_text_mismatch_found: ["link shows another address, kept", "links show another address, kept"],
 };
 
 // HIDDEN are the kinds that mean someone hid text from a human reader;

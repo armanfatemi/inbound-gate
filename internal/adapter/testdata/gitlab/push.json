@@ -1,0 +1,76 @@
+{
+  "object_kind": "push",
+  "event_name": "push",
+  "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "ref": "refs/heads/main",
+  "ref_protected": true,
+  "checkout_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "message": null,
+  "user_id": 101,
+  "user_name": "Alice Example",
+  "user_username": "alice",
+  "user_email": null,
+  "user_avatar": null,
+  "project_id": 15,
+  "project": {
+    "id": 15,
+    "name": "App",
+    "description": "The app",
+    "web_url": "https://gitlab.example.com/acme/app",
+    "avatar_url": null,
+    "git_ssh_url": "git@gitlab.example.com:acme/app.git",
+    "git_http_url": "https://gitlab.example.com/acme/app.git",
+    "namespace": "Acme",
+    "visibility_level": 20,
+    "path_with_namespace": "acme/app",
+    "default_branch": "main",
+    "ci_config_path": null
+  },
+  "commits": [
+    {
+      "id": "cccccccccccccccccccccccccccccccccccccccc",
+      "message": "Add the runbook\n",
+      "title": "Add the runbook",
+      "timestamp": "2026-11-02T09:55:00+00:00",
+      "url": "https://gitlab.example.com/acme/app/-/commit/cccccccccccccccccccccccccccccccccccccccc",
+      "author": {
+        "name": "Alice Example",
+        "email": "alice@example.com"
+      },
+      "added": [
+        "docs/runbook.md"
+      ],
+      "modified": [],
+      "removed": []
+    },
+    {
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "message": "Redirect after sign-in\n\nFixes the blank page.\n",
+      "title": "Redirect after sign-in",
+      "timestamp": "2026-11-02T09:55:00+00:00",
+      "url": "https://gitlab.example.com/acme/app/-/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "author": {
+        "name": "Alice Example",
+        "email": "alice@example.com"
+      },
+      "added": [],
+      "modified": [
+        "app/login.go",
+        "app/session.go"
+      ],
+      "removed": []
+    }
+  ],
+  "total_commits_count": 2,
+  "push_options": {},
+  "repository": {
+    "name": "App",
+    "url": "git@gitlab.example.com:acme/app.git",
+    "description": "The app",
+    "homepage": "https://gitlab.example.com/acme/app",
+    "git_http_url": "https://gitlab.example.com/acme/app.git",
+    "git_ssh_url": "git@gitlab.example.com:acme/app.git",
+    "visibility_level": 20
+  }
+}

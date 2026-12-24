@@ -1,0 +1,98 @@
+{
+  "object_kind": "issue",
+  "event_type": "issue",
+  "user": {
+    "id": 102,
+    "name": "Bob Example",
+    "username": "bob",
+    "avatar_url": null,
+    "email": "[REDACTED]"
+  },
+  "project": {
+    "id": 15,
+    "name": "App",
+    "description": "The app",
+    "web_url": "https://gitlab.example.com/acme/app",
+    "avatar_url": null,
+    "git_ssh_url": "git@gitlab.example.com:acme/app.git",
+    "git_http_url": "https://gitlab.example.com/acme/app.git",
+    "namespace": "Acme",
+    "visibility_level": 20,
+    "path_with_namespace": "acme/app",
+    "default_branch": "main",
+    "ci_config_path": null
+  },
+  "object_attributes": {
+    "id": 301,
+    "iid": 23,
+    "title": "Login page is blank on Safari",
+    "description": "Steps: open Safari, sign in.",
+    "author_id": 101,
+    "project_id": 15,
+    "created_at": "2026-11-02T09:00:00.000Z",
+    "updated_at": "2026-11-02T10:30:00.000Z",
+    "closed_at": null,
+    "updated_by_id": 102,
+    "last_edited_at": "2026-11-02T10:30:00.000Z",
+    "last_edited_by_id": 102,
+    "relative_position": 0,
+    "milestone_id": null,
+    "state_id": 1,
+    "state": "opened",
+    "confidential": false,
+    "discussion_locked": null,
+    "due_date": null,
+    "start_date": null,
+    "moved_to_id": null,
+    "duplicated_to_id": null,
+    "time_estimate": 0,
+    "total_time_spent": 0,
+    "time_change": 0,
+    "human_total_time_spent": null,
+    "human_time_estimate": null,
+    "human_time_change": null,
+    "weight": null,
+    "health_status": null,
+    "type": "Issue",
+    "severity": "unknown",
+    "url": "https://gitlab.example.com/acme/app/-/issues/23",
+    "assignee_ids": [],
+    "assignee_id": null,
+    "labels": [],
+    "customer_relations_contacts": [],
+    "action": "update"
+  },
+  "labels": [],
+  "changes": {
+    "title": {
+      "previous": "Login page is blank",
+      "current": "Login page is blank on Safari"
+    },
+    "description": {
+      "previous": "Nothing shows after I sign in.",
+      "current": "Steps: open Safari, sign in."
+    },
+    "updated_by_id": {
+      "previous": null,
+      "current": 102
+    },
+    "last_edited_by_id": {
+      "previous": null,
+      "current": 102
+    },
+    "last_edited_at": {
+      "previous": null,
+      "current": "2026-11-02T10:30:00.000Z"
+    },
+    "updated_at": {
+      "previous": "2026-11-02T09:00:00.000Z",
+      "current": "2026-11-02T10:30:00.000Z"
+    }
+  },
+  "repository": {
+    "name": "App",
+    "url": "git@gitlab.example.com:acme/app.git",
+    "description": "The app",
+    "homepage": "https://gitlab.example.com/acme/app"
+  }
+}

@@ -37,13 +37,14 @@ const (
 	StatusHeld      = "held"      // in quarantine
 	StatusReleased  = "released"  // released by an operator, queued for delivery
 	StatusDropped   = "dropped"   // dropped by policy or by an operator
+	StatusExpired   = "expired"   // held longer than quarantine.retention; text deleted
 	StatusRejected  = "rejected"  // failed an ingress or authentication check
 	StatusDuplicate = "duplicate" // already received
 	StatusError     = "error"     // internal failure; the sender was told to retry
 )
 
 // Statuses lists every status, in the order the UI shows them.
-var Statuses = []string{StatusDelivered, StatusPending, StatusRetrying, StatusReleased, StatusHeld, StatusDropped, StatusRejected, StatusDuplicate, StatusError}
+var Statuses = []string{StatusDelivered, StatusPending, StatusRetrying, StatusReleased, StatusHeld, StatusDropped, StatusExpired, StatusRejected, StatusDuplicate, StatusError}
 
 // ErrNotFound means no event has the given id.
 var ErrNotFound = errors.New("history: not found")
@@ -98,12 +99,12 @@ type Options struct {
 	Retention    time.Duration
 	MaxEvents    int  // per class: accepted events and rejected requests are counted apart
 	StoreContent bool // keep the sanitized envelope; otherwise metadata only
-	// Sources are the configured source ids. A request for any other id is
-	// recorded under "unknown", so a scanner cannot fill the source list.
-	// Nil accepts every id.
-	Sources []string
-	Buffer  int // queue length; default 4096
-	Now     func() time.Time
+	// Known reports whether a source id is in the config. A request for any
+	// other id is recorded under "unknown", so a scanner cannot fill the
+	// source list. Nil accepts every id.
+	Known  func(id string) bool
+	Buffer int // queue length; default 4096
+	Now    func() time.Time
 }
 
 // Recorder writes audit records into the history tables and answers
@@ -111,7 +112,6 @@ type Options struct {
 type Recorder struct {
 	db      *sql.DB
 	opts    Options
-	known   map[string]bool
 	in      chan item
 	dropped atomic.Int64
 	writes  int
@@ -143,14 +143,7 @@ func Open(ctx context.Context, db *sql.DB, opts Options) (*Recorder, error) {
 			return nil, err
 		}
 	}
-	r := &Recorder{db: db, opts: opts, in: make(chan item, opts.Buffer), subs: map[*Subscription]struct{}{}}
-	if opts.Sources != nil {
-		r.known = map[string]bool{}
-		for _, s := range opts.Sources {
-			r.known[s] = true
-		}
-	}
-	return r, nil
+	return &Recorder{db: db, opts: opts, in: make(chan item, opts.Buffer), subs: map[*Subscription]struct{}{}}, nil
 }
 
 // Purge deletes the history tables. The gate calls it at start-up when the
@@ -163,6 +156,10 @@ func Purge(ctx context.Context, db *sql.DB) error {
 // Add queues a record. It never blocks: when the queue is full the record
 // is dropped and counted (see Dropped).
 func (r *Recorder) Add(rec audit.Record) {
+	switch rec.Stage {
+	case audit.StageHandshake, audit.StageConfigReloaded, audit.StageConfigReloadFailed:
+		return // not an event
+	}
 	if rec.DryRun {
 		return
 	}
@@ -191,7 +188,8 @@ func (r *Recorder) Run(ctx context.Context) {
 			cancel()
 			return
 		case it := <-r.in:
-			r.batch(ctx, it)
+			// Not ctx: stopping must not cut off a write and lose its records.
+			r.batch(context.WithoutCancel(ctx), it)
 		case <-tick.C:
 			_, _ = r.Prune(ctx)
 		}
@@ -353,6 +351,17 @@ func (r *Recorder) apply(ctx context.Context, tx *sql.Tx, rec audit.Record) (int
 		if err != nil {
 			return 0, err
 		}
+	case audit.StageExpired:
+		// Expiry deletes the event's text, so its copy here goes as well,
+		// with what a policy error quotes of it.
+		const cut = `reason = CASE WHEN reason LIKE 'policy error: %' THEN 'policy error' ELSE reason END`
+		_, err := tx.ExecContext(ctx, `UPDATE ui_events SET updated_at = ?, status = ?, status_reason = ?, envelope = NULL, `+cut+` WHERE id = ?`, ms, status, reason, id)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE ui_stages SET `+cut+` WHERE event_id = ?`, id); err != nil {
+			return 0, err
+		}
 	case audit.StageRejected, audit.StageDuplicate, audit.StageError:
 		// The row was just inserted with everything these stages carry.
 	default:
@@ -391,7 +400,7 @@ func nextStatus(cur, stage, action string) string {
 		}
 		return StatusHeld
 	case audit.StageDeliveryRetry:
-		if cur == StatusDelivered || cur == StatusHeld || cur == StatusDropped {
+		if cur == StatusDelivered || cur == StatusHeld || cur == StatusDropped || cur == StatusExpired {
 			return cur
 		}
 		return StatusRetrying
@@ -406,6 +415,8 @@ func nextStatus(cur, stage, action string) string {
 		return StatusReleased
 	case audit.StageDropped:
 		return StatusDropped
+	case audit.StageExpired:
+		return StatusExpired
 	case audit.StageRejected:
 		return StatusRejected
 	case audit.StageDuplicate:
@@ -418,7 +429,7 @@ func nextStatus(cur, stage, action string) string {
 }
 
 func (r *Recorder) sourceName(id string) string {
-	if r.known == nil || r.known[id] || id == "" {
+	if r.opts.Known == nil || r.opts.Known(id) || id == "" {
 		return clip(id, 64)
 	}
 	return "unknown"

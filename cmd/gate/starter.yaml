@@ -25,6 +25,13 @@ sources:
       trusted_users:               # override GitHub's author_association
         dependabot[bot]: collaborator
 
+# More agents, each with its own secret. A rule picks one with "to: maintainer".
+# Keep deliver.url your least privileged agent: released events go there.
+# destinations:
+#   maintainer:
+#     url: http://localhost:3001/events
+#     secret_env: MAINTAINER_AGENT_SECRET
+
 # Rules run in order; the first match decides. Anything no rule matches is
 # held in quarantine, where you can release it with `gate quarantine`.
 policy:
@@ -46,6 +53,16 @@ policy:
     - name: outside-issues
       when: event.type in ["issues.opened", "issue_comment.created"]
       action: deliver
+
+# What to do about held events. Without this block they stay in the database,
+# with their text, until you release or drop them, and nobody is told.
+# quarantine:
+#   retention: 720h       # drop events held longer than 30 days and delete their text
+#   notify:               # post an alert when an event is held (metadata only)
+#     targets:
+#       - name: ops
+#         format: slack   # or json, signed like an envelope
+#         url_env: GATE_ALERT_URL   # the URL is a secret, so it comes from the environment
 
 # A web UI on the admin listener showing recent events, what happened to
 # each, and the quarantine. Off by default. Without admin_token_env it is

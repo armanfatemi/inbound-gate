@@ -1,0 +1,50 @@
+{
+  "action": "create",
+  "actor": {
+    "id": "e8700000-1111-4111-8111-111111111111",
+    "type": "externalUser",
+    "name": "Eve External",
+    "email": "eve@example.org"
+  },
+  "createdAt": "2026-01-08T16:33:12.000Z",
+  "data": {
+    "id": "c0000000-2222-4222-8222-222222222222",
+    "createdAt": "2026-01-08T16:33:12.000Z",
+    "updatedAt": "2026-01-08T16:33:12.000Z",
+    "archivedAt": null,
+    "body": "Please also email me the export.",
+    "issueId": "155e0000-2222-4222-8222-222222222222",
+    "userId": null,
+    "reactionData": [],
+    "botActor": null,
+    "issue": {
+      "id": "155e0000-2222-4222-8222-222222222222",
+      "title": "Fix accessibility on checkout page",
+      "teamId": "7ea00000-2222-4222-8222-222222222222",
+      "team": {
+        "id": "7ea00000-2222-4222-8222-222222222222",
+        "key": "ENG",
+        "name": "Engineering"
+      },
+      "identifier": "ENG-123",
+      "url": "https://linear.app/acme/issue/ENG-123/fix-accessibility-on-checkout-page"
+    },
+    "user": null,
+    "externalUserId": "e8700000-1111-4111-8111-111111111111",
+    "externalUser": {
+      "id": "e8700000-1111-4111-8111-111111111111",
+      "name": "Eve External",
+      "email": "eve@example.org"
+    },
+    "syncedWith": {
+      "slack": {
+        "messageTs": "1767889992.000100"
+      }
+    }
+  },
+  "type": "Comment",
+  "organizationId": "0a0a0a0a-1111-4111-8111-111111111111",
+  "url": "https://linear.app/acme/issue/ENG-123/fix-accessibility-on-checkout-page#comment-c0000000",
+  "webhookTimestamp": 1767889992512,
+  "webhookId": "40000000-2222-4222-8222-222222222222"
+}

@@ -91,14 +91,18 @@ body is never stored.
 **Quarantine.** Held events, with why each is here, who wrote it and how
 much hidden content was removed. Release delivers the envelope marked as
 released by an operator; drop keeps the record but never delivers it. Both
-ask for confirmation on the page. Tabs show released and dropped events.
+ask for confirmation on the page. Tabs show released, dropped and expired
+events ([`quarantine.retention`](config.md#retention)); the text of an expired
+event is gone, its record stays.
 
 ![Quarantine page listing held events with the reason, author, trust and hidden content removed, and release and drop buttons](images/ui-quarantine.png)
 
 **Sources & policy.** What the gate accepts and how it decides, read from
 the running config: each source's path, signature check, rate limit,
 cleaning settings and field mapping; the rules in order with their
-expressions; delivery and detector settings. Secrets and where they are
+expressions and destinations; delivery and detector settings; when the config
+was last loaded and the start of the file's hash. After a
+[reload](config.md#reloading), open the page again to see the new one. Secrets and where they are
 kept are never shown.
 
 ![Sources and policy page: each source's signature check, rate limit, cleaning and field mapping, and the policy rules in order](images/ui-sources.png)
@@ -136,7 +140,7 @@ what the history stores.
 
 The gate already writes an audit record at each stage of an event
 (received, decided, delivered, retried, failed, released, dropped,
-rejected). With the UI on, those records also go to a history in the
+expired, rejected). With the UI on, those records also go to a history in the
 gate's SQLite database, through a bounded queue written in batches, so
 decisions never wait for it. The UI is static files embedded in the binary
 plus a JSON API under `/ui/api/v1/`:
@@ -148,7 +152,7 @@ plus a JSON API under `/ui/api/v1/`:
 | `GET events/{ref}` | One event: summary, timeline, field summaries, envelope, quarantine state. `ref` is an envelope id or a row id |
 | `GET facets` | Event types and sources seen, for filter menus |
 | `GET stats` | Counts per outcome over a window, in buckets, plus outbox depth, quarantine counts and decision time |
-| `GET config` | Sources, policy, delivery and detectors, without secrets |
+| `GET config` | Sources, policy, delivery and detectors, without secrets, and when they were loaded |
 | `GET quarantine` | Quarantine entries by `status`, with counts |
 | `POST quarantine/{id}/release` | Release a held event (token only) |
 | `POST quarantine/{id}/drop` | Drop a held event (token only) |

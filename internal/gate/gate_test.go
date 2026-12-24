@@ -122,10 +122,16 @@ func (a *agent) received() []*envelope.Envelope {
 
 func newHarness(t *testing.T, extra string) *harness {
 	t.Helper()
+	return newHarnessYAML(t, func(y string) string { return y + extra })
+}
+
+// newHarnessYAML starts a gate with the test config as changed by edit.
+func newHarnessYAML(t *testing.T, edit func(string) string) *harness {
+	t.Helper()
 	ag := newAgent()
 	t.Cleanup(ag.server.Close)
 	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "ADMIN": "admintok"}
-	cfg, err := config.Parse([]byte(testConfig(ag.server.URL, extra)), func(k string) string { return env[k] })
+	cfg, err := config.Parse([]byte(edit(testConfig(ag.server.URL, ""))), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +151,9 @@ func newHarness(t *testing.T, extra string) *harness {
 	h.admin = httptest.NewServer(g.AdminHandler())
 	t.Cleanup(h.srv.Close)
 	t.Cleanup(h.admin.Close)
-	h.deliver = &deliver.Deliverer{Store: st, Keys: cfg.Deliver.Keys, MaxAttempts: cfg.Deliver.MaxAttempts,
+	h.deliver = &deliver.Deliverer{Store: st, Settings: func() deliver.Settings {
+		return deliver.Settings{Keys: cfg.Deliver.Keys, MaxAttempts: cfg.Deliver.MaxAttempts}
+	},
 		Audit: g.audit, Metrics: g.metrics, Backoff: func(int) time.Duration { return 0 }}
 	return h
 }
@@ -557,7 +565,7 @@ func TestAdminAPI(t *testing.T) {
 
 func TestAdminDisabledWithoutToken(t *testing.T) {
 	h := newHarness(t, "")
-	h.g.cfg.Server.AdminToken = ""
+	h.g.Config().Server.AdminToken = ""
 	srv := httptest.NewServer(h.g.AdminHandler())
 	defer srv.Close()
 	resp, _ := http.Get(srv.URL + "/admin/quarantine")
@@ -570,31 +578,31 @@ func TestClientIPAndTrustedProxies(t *testing.T) {
 	h := newHarness(t, "")
 	pfx, _ := config.Parse([]byte(testConfig("http://x", "")), func(k string) string { return "x" })
 	_ = pfx
-	h.g.cfg.Server.TrustedPrefixes = nil
+	h.g.Config().Server.TrustedPrefixes = nil
 	r := httptest.NewRequest("POST", "/in/office", nil)
 	r.RemoteAddr = "10.1.2.3:5555"
 	r.Header.Set("X-Forwarded-For", "1.1.1.1")
-	if ip := h.g.clientIP(r); ip != "10.1.2.3" {
+	if ip := h.g.live.Load().clientIP(r); ip != "10.1.2.3" {
 		t.Fatalf("untrusted peer's XFF must be ignored: %s", ip)
 	}
 	c, _ := config.Parse([]byte(strings.Replace(testConfig("http://x", ""), "max_body_bytes: 4096", "max_body_bytes: 4096\n  trusted_proxies: [10.0.0.0/8]", 1)),
 		func(string) string { return "x" })
-	h.g.cfg.Server.TrustedPrefixes = c.Server.TrustedPrefixes
+	h.g.Config().Server.TrustedPrefixes = c.Server.TrustedPrefixes
 	r.Header.Set("X-Forwarded-For", "203.0.113.9, 10.9.9.9")
-	if ip := h.g.clientIP(r); ip != "203.0.113.9" {
+	if ip := h.g.live.Load().clientIP(r); ip != "203.0.113.9" {
 		t.Fatalf("rightmost untrusted hop: %s", ip)
 	}
 	r.Header.Set("X-Forwarded-For", "garbage")
-	if ip := h.g.clientIP(r); ip != "10.1.2.3" {
+	if ip := h.g.live.Load().clientIP(r); ip != "10.1.2.3" {
 		t.Fatalf("garbage XFF falls back to peer: %s", ip)
 	}
 	r.RemoteAddr = "[::ffff:10.0.0.1]:1"
 	r.Header.Del("X-Forwarded-For")
-	if ip := h.g.clientIP(r); ip != "10.0.0.1" {
+	if ip := h.g.live.Load().clientIP(r); ip != "10.0.0.1" {
 		t.Fatalf("mapped address: %s", ip)
 	}
 	r.RemoteAddr = "pipe"
-	if ip := h.g.clientIP(r); ip != "pipe" {
+	if ip := h.g.live.Load().clientIP(r); ip != "pipe" {
 		t.Fatalf("non-IP remote: %s", ip)
 	}
 	if allowed(nil, "not-an-ip") {
@@ -678,8 +686,8 @@ func TestConfigErrorsFromNew(t *testing.T) {
 // rate limit of the real sender at another.
 func TestRateLimitIsPerClientAddress(t *testing.T) {
 	h := newHarness(t, "")
-	h.g.sources["gh"].cfg.RateLimit.PerSecond = 0.001
-	h.g.sources["gh"].cfg.RateLimit.Burst = 2
+	h.g.live.Load().sources["gh"].cfg.RateLimit.PerSecond = 0.001
+	h.g.live.Load().sources["gh"].cfg.RateLimit.Burst = 2
 	h.g.limits = newIPLimits()
 	handler := h.g.Handler()
 	send := func(ip string, body []byte, signed bool) int {

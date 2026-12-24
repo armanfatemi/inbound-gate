@@ -1,0 +1,99 @@
+# Prometheus alert rules for the gate. The thresholds are starting points.
+# They expect the scrape job to be called "inbound-gate"; see docs/deploy.md.
+#
+# Marked "after v0.1.0": the metric is not in that release, so there the alert
+# never fires, and nothing tells you so.
+#
+# Most counters appear only with their first event, already at 1. increase()
+# does not see that step, so the alerts on rare failures also look for a series
+# that did not exist a while ago ("unless ... offset").
+groups:
+  - name: inbound-gate
+    rules:
+      - alert: GateDown
+        expr: up{job="inbound-gate"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: The gate cannot be scraped
+          description: >-
+            Webhooks are probably being lost. Not every sender tries again:
+            GitHub does not, so redeliver from its webhook settings afterwards.
+
+      # After v0.1.0. Clears by itself after 15 minutes, even if the file is
+      # still wrong; the gate would then refuse to start with it.
+      - alert: GateConfigReloadFailed
+        expr: increase(gate_config_reloads_total{result="failed"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: The gate refused a new config
+          description: >-
+            The old config is still in use. The gate's log lists each problem.
+            Fix it before the next restart.
+
+      # A failing envelope leaves the queue for quarantine after 8 attempts, a
+      # few minutes, so a queue that keeps growing usually means an agent that
+      # is slower than its events.
+      - alert: GateOutboxGrowing
+        expr: >-
+          min_over_time(gate_outbox_depth[15m]) > 10
+          and deriv(gate_outbox_depth[15m]) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} or more envelopes have been waiting for 15 minutes"
+          description: >-
+            The agent takes events more slowly than they arrive. Look at its
+            speed, then at deliver.concurrency.
+
+      # "failed" means given up: refused by the agent, or out of attempts.
+      # Single failed attempts count as "retry" and are normal in a deployment.
+      - alert: GateDeliveryFailed
+        expr: >-
+          increase(gate_delivery_attempts_total{result="failed"}[15m]) > 0
+          or (gate_delivery_attempts_total{result="failed"}
+          unless gate_delivery_attempts_total{result="failed"} offset 15m)
+        labels: {severity: critical}
+        annotations:
+          summary: Envelopes could not be delivered and are now in quarantine
+          description: >-
+            Repair the agent, then release them with "gate quarantine release".
+
+      # After v0.1.0. Alerts about held events are not arriving, so nobody may
+      # know that something waits.
+      - alert: GateQuarantineAlertFailed
+        expr: >-
+          increase(gate_notifications_total{result="failed"}[15m]) > 0
+          or (gate_notifications_total{result="failed"}
+          unless gate_notifications_total{result="failed"} offset 15m)
+        labels: {severity: warning}
+        annotations:
+          summary: "Quarantine alerts to {{ $labels.target }} are failing"
+          description: Check the target's URL, and look at the quarantine yourself.
+
+      # After v0.1.0. Matters most with quarantine.retention, which deletes
+      # events nobody looked at. Keep this well below it.
+      - alert: GateQuarantineWaiting
+        expr: gate_quarantine_oldest_age_seconds > 86400
+        labels: {severity: warning}
+        annotations:
+          summary: An event has been in quarantine for more than a day
+
+      # Rejected requests by source: more than one every 5 seconds, and more
+      # than three times the last day's average. A source with no history
+      # counts from the first condition alone. Source "unknown" is mostly
+      # scanners guessing paths.
+      - alert: GateRejectedRequestsSpike
+        expr: >-
+          sum by (job, instance, source) (rate(gate_requests_total{outcome!~"accepted|duplicate|handshake"}[10m])) > 0.2
+          unless
+          sum by (job, instance, source) (rate(gate_requests_total{outcome!~"accepted|duplicate|handshake"}[10m]))
+          <= 3 * sum by (job, instance, source) (rate(gate_requests_total{outcome!~"accepted|duplicate|handshake"}[1d] offset 10m))
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Many rejected requests for source {{ $labels.source }}"
+          description: >-
+            Compare the outcome label. "unauthenticated" is a wrong secret or
+            someone probing; "rate_limited" can be a proxy missing from
+            trusted_proxies, which makes all senders share one limit.

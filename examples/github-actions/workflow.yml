@@ -1,0 +1,44 @@
+# Copy to .github/workflows/agent.yml on the default branch.
+name: agent
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+# The agent reads text from strangers. Give its token nothing it does not
+# need; add single write permissions only when the agent uses them.
+permissions:
+  contents: read
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # For issues and issue_comment this is the default branch, so the gate's
+      # config and prompt.py are your own. Never check out a pull request's
+      # head before the gate runs. See docs/github-actions.md.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: gate
+        # Replace with the full commit SHA you reviewed.
+        uses: armanfatemi/inbound-gate@FULL_COMMIT_SHA
+        with:
+          config: .github/gate/gate.yaml
+
+      - name: Prepare the agent's input
+        if: steps.gate.outputs.deliver == 'true'
+        env:
+          ENVELOPE: ${{ steps.gate.outputs.envelope-path }}
+        run: python3 .github/gate/prompt.py "$ENVELOPE" > "$RUNNER_TEMP/agent-input.txt"
+
+      - name: Run the agent
+        if: steps.gate.outputs.deliver == 'true'
+        # Put the model's API key here, in env, and nowhere else in the job.
+        run: |
+          # Replace with your agent. It should read this file, not the issue.
+          wc -c < "$RUNNER_TEMP/agent-input.txt"

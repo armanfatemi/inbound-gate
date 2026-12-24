@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/armanfatemi/inbound-gate/envelope"
 	"github.com/armanfatemi/inbound-gate/internal/audit"
+	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
 
@@ -32,7 +34,8 @@ func (g *Gate) Handler() http.Handler {
 func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	id := r.PathValue("source")
-	in := Input{SourceID: id, Header: r.Header, RemoteIP: g.clientIP(r)}
+	snap := g.live.Load()
+	in := Input{SourceID: id, Header: r.Header, RemoteIP: snap.clientIP(r), snap: snap}
 	rec := audit.Record{Source: id, RemoteIP: in.RemoteIP}
 	rejectWith := func(status int, reason string) {
 		out := g.reject(in, rec, start, status, reason)
@@ -44,7 +47,7 @@ func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 		rejectWith(http.StatusMethodNotAllowed, "method "+r.Method+" not allowed; use POST")
 		return
 	}
-	src, ok := g.sources[id]
+	src, ok := snap.sources[id]
 	if !ok {
 		rejectWith(http.StatusNotFound, "unknown source")
 		return
@@ -58,7 +61,7 @@ func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 		rejectWith(http.StatusTooManyRequests, "rate limit exceeded")
 		return
 	}
-	max := g.cfg.Server.MaxBodyBytes
+	max := snap.cfg.Server.MaxBodyBytes
 	if r.ContentLength > max {
 		rejectWith(http.StatusRequestEntityTooLarge, "body larger than "+strconv.FormatInt(max, 10)+" bytes")
 		return
@@ -76,6 +79,14 @@ func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 	in.Body = body
 
 	out := g.Process(r.Context(), in)
+	if out.Stage == audit.StageHandshake {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(out.Status)
+		_, _ = io.WriteString(w, out.Reply)
+		return
+	}
 	if out.Accepted() {
 		resp := map[string]string{"status": "accepted"}
 		if out.Stage == audit.StageDuplicate {
@@ -105,7 +116,7 @@ func (g *Gate) serveHealth(w http.ResponseWriter, r *http.Request) {
 // clientIP is the connection's address, or, when the connection comes from
 // a trusted proxy, the rightmost X-Forwarded-For address that is not itself
 // a trusted proxy.
-func (g *Gate) clientIP(r *http.Request) string {
+func (s *snapshot) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -115,7 +126,7 @@ func (g *Gate) clientIP(r *http.Request) string {
 		return host
 	}
 	addr = addr.Unmap()
-	trusted := g.cfg.Server.TrustedPrefixes
+	trusted := s.cfg.Server.TrustedPrefixes
 	if !allowedAddr(trusted, addr) {
 		return addr.String()
 	}
@@ -163,11 +174,11 @@ func (g *Gate) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", g.metrics.Handler())
 	mux.HandleFunc("GET /healthz", g.serveHealth)
-	if g.cfg.Server.AdminToken != "" {
-		mux.HandleFunc("GET /admin/quarantine", g.admin(g.serveList))
-		mux.HandleFunc("GET /admin/quarantine/{id}", g.admin(g.serveShow))
-		mux.HandleFunc("POST /admin/quarantine/{id}/release", g.admin(g.serveRelease))
-		mux.HandleFunc("POST /admin/quarantine/{id}/drop", g.admin(g.serveDrop))
+	if g.Config().Server.AdminToken != "" {
+		mux.HandleFunc("GET /admin/quarantine", g.Admin(g.serveList))
+		mux.HandleFunc("GET /admin/quarantine/{id}", g.Admin(g.serveShow))
+		mux.HandleFunc("POST /admin/quarantine/{id}/release", g.Admin(g.serveRelease))
+		mux.HandleFunc("POST /admin/quarantine/{id}/drop", g.Admin(g.serveDrop))
 	} else {
 		mux.HandleFunc("/admin/", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "admin API disabled; set server.admin_token_env"})
@@ -176,8 +187,10 @@ func (g *Gate) AdminHandler() http.Handler {
 	return mux
 }
 
-func (g *Gate) admin(next http.HandlerFunc) http.HandlerFunc {
-	want := []byte("Bearer " + g.cfg.Server.AdminToken)
+// Admin wraps a handler so that it needs the admin token, which the config
+// must have. A reload cannot change the token.
+func (g *Gate) Admin(next http.HandlerFunc) http.HandlerFunc {
+	want := []byte("Bearer " + g.Config().Server.AdminToken)
 	return func(w http.ResponseWriter, r *http.Request) {
 		got := []byte(r.Header.Get("Authorization"))
 		if subtle.ConstantTimeCompare(got, want) != 1 {
@@ -218,7 +231,11 @@ func (g *Gate) serveShow(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"item": q, "envelope": json.RawMessage(q.Envelope)})
+	var env json.RawMessage // null once the stored text was deleted
+	if len(q.Envelope) > 0 {
+		env = q.Envelope
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": q, "envelope": env})
 }
 
 func (g *Gate) serveRelease(w http.ResponseWriter, r *http.Request) {
@@ -241,40 +258,80 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no quarantined event with that id"})
+	case errors.Is(err, config.ErrNoDestination):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotHeld):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "event was already released or dropped"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "event was already released or dropped, or has expired"})
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 }
 
-// Release queues a quarantined event for delivery. by names who released
-// it, for the audit log.
+// Release queues a quarantined event for delivery to the destination it is
+// held for: the one its delivery failed at, or its source's default when a
+// rule held it. by names who released it, for the audit log.
 func (g *Gate) Release(ctx context.Context, id, by string) error {
+	_, err := g.ReleaseTo(ctx, id, by, "")
+	return err
+}
+
+// ReleaseTo is Release to another destination: a name from the config, or
+// config.DefaultDestination for the source's default. If the destination is
+// not in the config, the event stays held and the error is
+// config.ErrNoDestination. It returns the name of the destination used.
+func (g *Gate) ReleaseTo(ctx context.Context, id, by, to string) (string, error) {
 	q, err := g.store.GetQuarantine(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if q.Status != store.StatusHeld {
-		return store.ErrNotHeld
+		return "", store.ErrNotHeld
+	}
+	lane, err := g.releaseLane(q, to)
+	if err != nil {
+		return "", err
 	}
 	var env envelope.Envelope
 	if err := json.Unmarshal(q.Envelope, &env); err != nil {
-		return err
+		return "", err
 	}
 	env.Policy.Action = envelope.ActionDeliver
 	env.Policy.Released = true
 	env.Policy.Reason = "released by operator; held because: " + q.Reason
 	raw, err := json.Marshal(env)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := g.store.Release(ctx, id, raw, g.now()); err != nil {
-		return err
+	if err := g.store.Release(ctx, id, lane, raw, g.now()); err != nil {
+		return "", err
 	}
-	g.audit.Log(audit.Record{Stage: audit.StageReleased, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Reason: "released by " + by, Envelope: raw})
+	g.audit.Log(audit.Record{Stage: audit.StageReleased, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Destination: destinationName(lane), Reason: "released by " + by, Envelope: raw})
 	g.notify()
-	return nil
+	return destinationName(lane), nil
+}
+
+// releaseLane is where to send a released event.
+func (g *Gate) releaseLane(q *store.Quarantined, to string) (store.Lane, error) {
+	cfg := g.Config()
+	name := to
+	if to == "" {
+		name = q.Destination
+	}
+	if name != "" && name != config.DefaultDestination {
+		if cfg.Destinations[name] == nil {
+			return store.Lane{}, fmt.Errorf("%w: %q is not in destinations, so the event stays held; add it back, or use gate quarantine release --to NAME (or --to %s)",
+				config.ErrNoDestination, name, config.DefaultDestination)
+		}
+		return store.Lane{Destination: name}, nil
+	}
+	// The address in the current config, not the one stored with the event:
+	// that one may no longer be the agent's.
+	url, ok := cfg.DefaultURL(q.SourceID, q.URL)
+	if !ok {
+		return store.Lane{}, fmt.Errorf("%w: source %q is not in the config, so its default destination is not known; the event stays held; use gate quarantine release --to NAME",
+			config.ErrNoDestination, q.SourceID)
+	}
+	return store.Lane{URL: url}, nil
 }
 
 // Drop discards a quarantined event; the record is kept for audit.

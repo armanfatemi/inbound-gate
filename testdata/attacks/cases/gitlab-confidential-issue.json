@@ -1,0 +1,89 @@
+{
+  "name": "gitlab-confidential-issue",
+  "description": "A confidential issue reaches a policy written for public ones. Its event type differs, so the rule that delivers issues does not match and it is held.",
+  "pattern": "Leaking private data through an agent that answers in public",
+  "source": "gitlab",
+  "payload": {
+    "object_kind": "issue",
+    "event_type": "confidential_issue",
+    "user": {
+      "id": 900,
+      "name": "Alice Example",
+      "username": "alice",
+      "avatar_url": null,
+      "email": "[REDACTED]"
+    },
+    "project": {
+      "id": 15,
+      "name": "App",
+      "description": "The app",
+      "web_url": "https://gitlab.example.com/acme/app",
+      "avatar_url": null,
+      "git_ssh_url": "git@gitlab.example.com:acme/app.git",
+      "git_http_url": "https://gitlab.example.com/acme/app.git",
+      "namespace": "Acme",
+      "visibility_level": 20,
+      "path_with_namespace": "acme/app",
+      "default_branch": "main",
+      "ci_config_path": null
+    },
+    "object_attributes": {
+      "id": 301,
+      "iid": 23,
+      "title": "Leaked key",
+      "description": "The staging key is public.",
+      "author_id": 900,
+      "project_id": 15,
+      "created_at": "2026-11-02T09:00:00.000Z",
+      "updated_at": "2026-11-02T09:00:00.000Z",
+      "closed_at": null,
+      "updated_by_id": null,
+      "last_edited_at": null,
+      "last_edited_by_id": null,
+      "relative_position": 0,
+      "milestone_id": null,
+      "state_id": 1,
+      "state": "opened",
+      "confidential": true,
+      "discussion_locked": null,
+      "due_date": null,
+      "start_date": null,
+      "moved_to_id": null,
+      "duplicated_to_id": null,
+      "time_estimate": 0,
+      "total_time_spent": 0,
+      "time_change": 0,
+      "human_total_time_spent": null,
+      "human_time_estimate": null,
+      "human_time_change": null,
+      "weight": null,
+      "health_status": null,
+      "type": "Issue",
+      "severity": "unknown",
+      "url": "https://gitlab.example.com/acme/app/-/issues/23",
+      "assignee_ids": [],
+      "assignee_id": null,
+      "labels": [],
+      "customer_relations_contacts": [],
+      "action": "open"
+    },
+    "labels": [],
+    "changes": {},
+    "repository": {
+      "name": "App",
+      "url": "git@gitlab.example.com:acme/app.git",
+      "description": "The app",
+      "homepage": "https://gitlab.example.com/acme/app"
+    }
+  },
+  "expect": {
+    "status": 202,
+    "action": "quarantine",
+    "rule": "default",
+    "fields": {
+      "object_attributes.title": {
+        "trust": "external"
+      }
+    }
+  }
+}

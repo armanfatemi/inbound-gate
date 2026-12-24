@@ -1,0 +1,24 @@
+# Webhooks. The Ingress points here, and nothing else should be public.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gate
+  labels: {app.kubernetes.io/name: inbound-gate}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: inbound-gate}
+  ports:
+    - {name: webhooks, port: 80, targetPort: webhooks}
+---
+# Metrics and the admin API. Never give this one an Ingress, a NodePort or a
+# load balancer.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gate-admin
+  labels: {app.kubernetes.io/name: inbound-gate}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: inbound-gate}
+  ports:
+    - {name: admin, port: 9090, targetPort: admin}

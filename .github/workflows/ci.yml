@@ -12,8 +12,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build
@@ -36,17 +36,108 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: latest
 
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build image
         run: docker build -t inbound-gate:ci .
+
+  # Runs the GitHub Action itself (action.yml), built from this checkout.
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - id: deliver
+        name: Maintainer's issue is delivered
+        uses: ./
+        with:
+          event-name: issues
+          event-path: examples/github-issue-agent/payloads/issue-from-maintainer.json
+      - name: Agent step runs and reads the envelope
+        id: agent
+        if: steps.deliver.outputs.deliver == 'true'
+        env:
+          ENVELOPE: ${{ steps.deliver.outputs.envelope-path }}
+        run: |
+          python3 examples/github-actions/prompt.py "$ENVELOPE" > "$RUNNER_TEMP/agent-input.txt"
+          grep -q "Release checklist" "$RUNNER_TEMP/agent-input.txt"
+
+      - id: held
+        name: Hidden comment is held
+        uses: ./
+        with:
+          config: examples/github-actions/gate.yaml
+          event-name: issues
+          event-path: examples/github-issue-agent/payloads/issue-hidden-comment.json
+      - id: held-agent
+        if: steps.held.outputs.deliver == 'true'
+        run: exit 1
+
+      - id: strict
+        name: Hidden comment fails the step with fail-on-hold
+        continue-on-error: true
+        uses: ./
+        with:
+          fail-on-hold: true
+          event-name: issues
+          event-path: examples/github-issue-agent/payloads/issue-hidden-comment.json
+
+      - name: Write a malformed payload
+        run: echo '{"action":"opened","issue":' > malformed.json
+      - id: malformed
+        name: Malformed payload fails closed
+        continue-on-error: true
+        uses: ./
+        with:
+          event-name: issues
+          event-path: malformed.json
+
+      - id: old
+        name: A release without the command fails closed
+        continue-on-error: true
+        uses: ./
+        with:
+          version: v0.1.0
+          event-name: issues
+          event-path: examples/github-issue-agent/payloads/issue-from-maintainer.json
+
+      - id: own
+        name: The event of this run gets a decision
+        uses: ./
+
+      - name: Check the results
+        env:
+          DELIVER: ${{ steps.deliver.outputs.action }} ${{ steps.deliver.outputs.deliver }} ${{ steps.deliver.outputs.min-trust }} ${{ steps.agent.outcome }}
+          HELD: ${{ steps.held.outputs.action }} ${{ steps.held.outputs.deliver }} ${{ steps.held.outputs.rule }} ${{ steps.held-agent.outcome }}
+          STRICT: ${{ steps.strict.outcome }} ${{ steps.strict.outputs.action }} ${{ steps.strict.outputs.deliver }}
+          MALFORMED: ${{ steps.malformed.outcome }} ${{ steps.malformed.outputs.action }} ${{ steps.malformed.outputs.deliver }}
+          OLD: ${{ steps.old.outcome }} ${{ steps.old.outputs.action }} ${{ steps.old.outputs.deliver }}
+          OWN: ${{ steps.own.outputs.action }}
+        run: |
+          expect() { echo "$1: $2"; [ "$2" = "$3" ] || { echo "expected: $3"; exit 1; }; }
+          expect deliver "$DELIVER" "deliver true owner success"
+          expect held "$HELD" "quarantine false hidden-content skipped"
+          expect strict "$STRICT" "failure quarantine false"
+          expect malformed "$MALFORMED" "failure error false"
+          expect old "$OLD" "failure error false"
+          case "$OWN" in deliver | quarantine) ;; *) echo "own event: $OWN"; exit 1 ;; esac

@@ -7,24 +7,23 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/armanfatemi/inbound-gate/envelope"
-	"github.com/armanfatemi/inbound-gate/internal/audit"
 	"github.com/armanfatemi/inbound-gate/internal/auth"
 	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/gate"
-	"github.com/armanfatemi/inbound-gate/internal/history"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
+
+const tokenWarning = "scheme token does not cover the body: changed bodies are not detected, and anyone who sees one request can send others; use a signing scheme if the sender offers one"
 
 func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("validate", stderr, "Check a config file, including policy expressions and field paths.")
@@ -43,19 +42,46 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) err
 	fmt.Fprintf(stdout, "Webhooks:  %s\n", cfg.Server.Listen)
 	for _, s := range cfg.Sources {
 		signed := "signed"
-		if len(s.Secrets) == 0 {
+		switch {
+		case s.TokenOnly():
+			signed = "TOKEN ONLY"
+		case !s.Signed():
 			signed = "UNSIGNED"
+		}
+		if s.Rotating() {
+			signed += ", rotation active (the previous secret is accepted too)"
 		}
 		fmt.Fprintf(stdout, "  POST /in/%-20s %-8s %s\n", s.ID, s.Kind, signed)
 	}
-	fmt.Fprintf(stdout, "Deliver:   %s\n", cfg.Deliver.URL)
+	for _, s := range cfg.Sources {
+		if s.TokenOnly() {
+			fmt.Fprintf(stdout, "Warning:   %s: %s\n", s.ID, tokenWarning)
+		}
+	}
+	fmt.Fprintf(stdout, "Deliver:   %s\n", config.SafeURL(cfg.Deliver.URL))
+	for _, name := range cfg.DestinationNames() {
+		signing := "own signing secret"
+		if with := sharedSecret(cfg, name); len(with) > 0 {
+			signing = "SHARES a signing secret with " + strings.Join(with, ", ")
+		}
+		fmt.Fprintf(stdout, "  to %-21s %s (%s)\n", name, config.SafeURL(cfg.Destinations[name].URL), signing)
+	}
 	fmt.Fprintf(stdout, "Policy:    %d rules, default %s\n", len(cfg.Policy.Rules), cfg.Policy.Default)
 	for _, r := range cfg.Policy.Rules {
 		when := r.When
 		if when == "" {
 			when = "(always)"
 		}
+		if r.To != "" {
+			when += "  -> " + r.To
+		}
 		fmt.Fprintf(stdout, "  %-24s %-10s %s\n", r.Name, r.Action, when)
+	}
+	if keep := cfg.Quarantine.Retention.D(); keep > 0 {
+		fmt.Fprintf(stdout, "Retention: held events expire after %s\n", keep)
+	}
+	for _, t := range cfg.Quarantine.Notify.Targets {
+		fmt.Fprintf(stdout, "Alerts:    %s (%s), at most one message per %s\n", t.Name, t.Format, cfg.Quarantine.Notify.Interval.D())
 	}
 	if cfg.UI.Enabled {
 		access := "read-only, local only"
@@ -78,17 +104,34 @@ func cmdTest(ctx context.Context, args []string, stdout, stderr io.Writer) error
 
 Examples:
   gate test --source github --event issues --payload issue.json
-  gate test --source helpdesk --payload ticket.json --headers headers.json --expect quarantine`)
+  gate test --source helpdesk --payload ticket.json --headers headers.json --expect quarantine
+  gate test --config gate.yaml --cases gate-tests.yaml
+
+Exit status with --cases: 0 every case passed, 3 at least one failed, 1 error (nothing was tested), 2 wrong usage.`)
 	cfgPath := configFlag(fs)
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
 	headersFile := fs.String("headers", "", "file with request headers: a JSON object or 'Name: value' lines")
-	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources)")
+	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; gitlab, slack and linear payloads name their own event)")
 	verify := fs.Bool("verify", false, "check the signature in the headers instead of skipping it")
-	expect := fs.String("expect", "", "exit with status 1 unless the action is this (deliver, drop, quarantine, rejected)")
-	asJSON := fs.Bool("json", false, "print only the envelope as JSON")
+	expect := fs.String("expect", "", "exit with status 1 unless the action is this (deliver, drop, quarantine, rejected, handshake)")
+	asJSON := fs.Bool("json", false, "print only the envelope as JSON; with --cases, the results")
+	cases := fs.String("cases", "", "YAML file with payloads and the decisions they must get, instead of one --payload; see docs/config.md")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["cases"] {
+		for _, name := range []string{"source", "payload", "headers", "event", "verify", "expect"} {
+			if given[name] {
+				return fmt.Errorf("%w: --%s does not go with --cases; set it per case in the file (signatures are never checked)", errUsage, name)
+			}
+		}
+		if *cases == "" || fs.NArg() > 0 {
+			return fmt.Errorf("%w: --cases takes one file", errUsage)
+		}
+		return cmdTestCases(ctx, *cfgPath, *cases, *asJSON, stdout)
 	}
 	if *sourceID == "" || *payload == "" {
 		return fmt.Errorf("%w: --source and --payload are required", errUsage)
@@ -129,30 +172,46 @@ Examples:
 	}
 	out := g.Process(ctx, gate.Input{SourceID: *sourceID, Header: h, Body: body, SkipVerify: !*verify, DryRun: true})
 
-	action := "rejected"
-	if out.Envelope != nil {
-		action = string(out.Envelope.Policy.Action)
-	}
+	action := outcomeAction(out)
 	if *asJSON && out.Envelope != nil {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(out.Envelope)
 	} else {
-		printTestResult(stdout, src, out, *verify)
+		printTestResult(stdout, cfg, src, out, *verify)
 	}
 	if *expect != "" && *expect != action {
 		return fmt.Errorf("expected %s, got %s", *expect, action)
 	}
-	if out.Envelope == nil && *expect == "" {
+	if action == "rejected" && *expect == "" {
 		return fmt.Errorf("rejected with HTTP %d", out.Status)
 	}
 	return nil
 }
 
-func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify bool) {
+// outcomeAction is what gate test calls an outcome: the policy's action, or
+// rejected or handshake when there was no decision.
+func outcomeAction(out gate.Outcome) string {
+	switch {
+	case out.Envelope != nil:
+		return string(out.Envelope.Policy.Action)
+	case out.Reply != "":
+		return "handshake"
+	}
+	return "rejected"
+}
+
+func printTestResult(w io.Writer, cfg *config.Config, src *config.Source, out gate.Outcome, verify bool) {
 	sig := "skipped (use --verify to check it)"
 	if verify {
 		sig = "verified"
+		if src.TokenOnly() {
+			sig = "not used: the token matched, but it does not cover the body"
+		}
+	}
+	if out.Reply != "" {
+		fmt.Fprintf(w, "handshake: HTTP %d, answered with %q; no event is created\n", out.Status, out.Reply)
+		return
 	}
 	if out.Envelope == nil {
 		fmt.Fprintf(w, "rejected:  HTTP %d: %s\n", out.Status, out.Reason)
@@ -167,6 +226,13 @@ func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify b
 		reason = "-"
 	}
 	fmt.Fprintf(tw, "decision:\t%s, rule %q, reason: %s\n", strings.ToUpper(string(e.Policy.Action)), e.Policy.Rule, reason)
+	if out.Destination != "" {
+		url := src.DeliverURL
+		if d := cfg.Destinations[out.Destination]; d != nil {
+			url = d.URL
+		}
+		fmt.Fprintf(tw, "destination:\t%s (%s)\n", out.Destination, config.SafeURL(url))
+	}
 	for _, d := range e.Detectors {
 		if d.Error != "" {
 			fmt.Fprintf(tw, "detector:\t%s failed: %s\n", d.Detector, d.Error)
@@ -207,12 +273,16 @@ func readInput(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// readHeaders accepts {"Name": "value"} JSON or "Name: value" lines.
 func readHeaders(path string, h http.Header) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
+	return parseHeaders(raw, h)
+}
+
+// parseHeaders accepts {"Name": "value"} JSON or "Name: value" lines.
+func parseHeaders(raw []byte, h http.Header) error {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.HasPrefix(trimmed, []byte("{")) {
 		var m map[string]string
@@ -239,129 +309,6 @@ func readHeaders(path string, h http.Header) error {
 	return sc.Err()
 }
 
-func cmdQuarantine(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := newFlags("quarantine", stderr, `Work with held events. Reads the database named in the config; the server may be running.
-
-Usage:
-  gate quarantine list [--status held|released|dropped|all]
-  gate quarantine show <envelope id>
-  gate quarantine release <envelope id>
-  gate quarantine drop <envelope id>`)
-	cfgPath := configFlag(fs)
-	status := fs.String("status", "held", "for list: held, released, dropped or all")
-	limit := fs.Int("limit", 50, "for list: how many to show")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() == 0 {
-		fs.Usage()
-		return fmt.Errorf("%w: missing subcommand", errUsage)
-	}
-	cfg, err := config.Load(*cfgPath)
-	if err != nil {
-		return err
-	}
-	st, err := store.Open(cfg.Storage.Path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close() }()
-
-	sub, rest := fs.Arg(0), fs.Args()[1:]
-	needID := func() (string, error) {
-		if len(rest) != 1 {
-			return "", fmt.Errorf("%w: %s needs one envelope id", errUsage, sub)
-		}
-		return rest[0], nil
-	}
-	switch sub {
-	case "list":
-		s := *status
-		if s == "all" {
-			s = ""
-		}
-		items, err := st.ListQuarantine(ctx, s, *limit)
-		if err != nil {
-			return err
-		}
-		if len(items) == 0 {
-			fmt.Fprintf(stdout, "No %s events.\n", *status)
-			return nil
-		}
-		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "ENVELOPE ID\tSTATUS\tSOURCE\tEVENT\tHELD SINCE\tREASON")
-		for _, q := range items {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", q.EnvelopeID, q.Status, q.SourceID, q.EventType, q.CreatedAt.Local().Format(time.DateTime), q.Reason)
-		}
-		return tw.Flush()
-	case "show":
-		id, err := needID()
-		if err != nil {
-			return err
-		}
-		q, err := st.GetQuarantine(ctx, id)
-		if err != nil {
-			return friendlyStoreErr(err, id)
-		}
-		fmt.Fprintf(stdout, "status: %s\nreason: %s\nheld since: %s\n\n", q.Status, q.Reason, q.CreatedAt.Local().Format(time.DateTime))
-		var pretty bytes.Buffer
-		if json.Indent(&pretty, q.Envelope, "", "  ") == nil {
-			fmt.Fprintln(stdout, pretty.String())
-		}
-		if len(q.Original) > 0 {
-			fmt.Fprintf(stdout, "\noriginal body retained: %d bytes\n", len(q.Original))
-		}
-		return nil
-	case "release", "drop":
-		id, err := needID()
-		if err != nil {
-			return err
-		}
-		// With the UI on, record the action in its event history too.
-		logger := audit.New(false)
-		if cfg.UI.Enabled {
-			hist, err := history.Open(ctx, st.DB(), history.Options{Retention: cfg.UI.Retention.D(), MaxEvents: cfg.UI.MaxEvents, StoreContent: *cfg.UI.StoreContent})
-			if err != nil {
-				return err
-			}
-			logger.AddSink(func(r audit.Record) { _ = hist.Write(ctx, r) })
-		}
-		g, err := gate.New(cfg, st, gate.Options{Audit: logger})
-		if err != nil {
-			return err
-		}
-		by := "cli"
-		if u := os.Getenv("USER"); u != "" {
-			by = "cli:" + u
-		}
-		if sub == "release" {
-			err = g.Release(ctx, id, by)
-		} else {
-			err = g.Drop(ctx, id, by)
-		}
-		if err != nil {
-			return friendlyStoreErr(err, id)
-		}
-		if sub == "release" {
-			fmt.Fprintf(stdout, "Released %s; a running gate will deliver it within a second.\n", id)
-		} else {
-			fmt.Fprintf(stdout, "Dropped %s.\n", id)
-		}
-		return nil
-	}
-	return fmt.Errorf("%w: unknown subcommand %q (list, show, release, drop)", errUsage, sub)
-}
-
-func friendlyStoreErr(err error, id string) error {
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return fmt.Errorf("no quarantined event %s", id)
-	case errors.Is(err, store.ErrNotHeld):
-		return fmt.Errorf("%s was already released or dropped", id)
-	}
-	return err
-}
-
 func cmdSend(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("send", stderr, `Sign a payload with a source's secret, as the real sender would, and post it to a running gate.
 For local testing and demos.
@@ -371,7 +318,7 @@ Example:
 	cfgPath := configFlag(fs)
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
-	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones")
+	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones; not used for gitlab, slack and linear")
 	target := fs.String("url", "", "gate base URL (default: from server.listen)")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -391,6 +338,10 @@ Example:
 	if err != nil {
 		return err
 	}
+	verifier := auth.ForSource(src)
+	if s, ok := verifier.(auth.Stamper); ok {
+		body = s.Stamp(body, time.Now())
+	}
 	base := *target
 	if base == "" {
 		base = "http://" + localAddr(cfg.Server.Listen)
@@ -400,7 +351,6 @@ Example:
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	now := strconv.FormatInt(time.Now().Unix(), 10)
 	switch src.Kind {
 	case config.KindGitHub:
 		if *event == "" {
@@ -408,9 +358,13 @@ Example:
 		}
 		req.Header.Set("X-GitHub-Event", *event)
 		req.Header.Set("X-GitHub-Delivery", randomID())
-		if v, ok := auth.ForSource(src).(*auth.HMAC); ok {
-			req.Header.Set(v.Header, v.Sign(body, ""))
-		}
+	case config.KindGitLab:
+		// The delivery id of token sources. The body names the event.
+		req.Header.Set("Idempotency-Key", randomID())
+	case config.KindSlack:
+		// The signature headers are all it needs.
+	case config.KindLinear:
+		req.Header.Set("Linear-Delivery", randomID())
 	default:
 		if *event != "" && src.EventType.Header != "" {
 			req.Header.Set(src.EventType.Header, *event)
@@ -418,12 +372,10 @@ Example:
 		if src.DeliveryID.Header != "" {
 			req.Header.Set(src.DeliveryID.Header, randomID())
 		}
-		if v, ok := auth.ForSource(src).(*auth.HMAC); ok {
-			if v.TimestampHeader != "" {
-				req.Header.Set(v.TimestampHeader, now)
-			}
-			req.Header.Set(v.Header, v.Sign(body, now))
-		}
+	}
+	// Last, so nothing above can replace a signed header.
+	if s, ok := verifier.(auth.Signer); ok {
+		s.SignRequest(req.Header, body, "msg_"+randomID(), time.Now())
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

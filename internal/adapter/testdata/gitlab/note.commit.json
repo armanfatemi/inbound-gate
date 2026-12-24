@@ -1,0 +1,80 @@
+{
+  "object_kind": "note",
+  "event_type": "note",
+  "user": {
+    "id": 102,
+    "name": "Bob Example",
+    "username": "bob",
+    "avatar_url": null,
+    "email": "[REDACTED]"
+  },
+  "project_id": 15,
+  "project": {
+    "id": 15,
+    "name": "App",
+    "description": "The app",
+    "web_url": "https://gitlab.example.com/acme/app",
+    "avatar_url": null,
+    "git_ssh_url": "git@gitlab.example.com:acme/app.git",
+    "git_http_url": "https://gitlab.example.com/acme/app.git",
+    "namespace": "Acme",
+    "visibility_level": 20,
+    "path_with_namespace": "acme/app",
+    "default_branch": "main",
+    "ci_config_path": null
+  },
+  "object_attributes": {
+    "id": 1241,
+    "note": "Why this change?",
+    "description": "Why this change?",
+    "noteable_type": "Commit",
+    "author_id": 102,
+    "created_at": "2026-11-02T10:30:00.000Z",
+    "updated_at": "2026-11-02T10:30:00.000Z",
+    "updated_by_id": null,
+    "project_id": 15,
+    "attachment": null,
+    "line_code": null,
+    "commit_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "noteable_id": null,
+    "discussion_id": "dddddddddddddddddddddddddddddddddddddddd",
+    "internal": false,
+    "system": false,
+    "st_diff": {
+      "diff": "--- a/six\n+++ b/six\n@@ -0,0 +1 @@\n+six\n",
+      "new_path": "six",
+      "old_path": "six",
+      "a_mode": "0",
+      "b_mode": "100644",
+      "new_file": true,
+      "renamed_file": false,
+      "deleted_file": false
+    },
+    "type": null,
+    "position": null,
+    "original_position": null,
+    "change_position": null,
+    "resolved_at": null,
+    "resolved_by_id": null,
+    "resolved_by_push": null,
+    "action": "create",
+    "url": "https://gitlab.example.com/acme/app/-/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#note_1241"
+  },
+  "repository": {
+    "name": "App",
+    "url": "git@gitlab.example.com:acme/app.git",
+    "description": "The app",
+    "homepage": "https://gitlab.example.com/acme/app"
+  },
+  "commit": {
+    "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "message": "Add six\n",
+    "title": "Add six",
+    "timestamp": "2026-11-02T09:55:00+00:00",
+    "url": "https://gitlab.example.com/acme/app/-/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "author": {
+      "name": "Alice Example",
+      "email": "alice@example.com"
+    }
+  }
+}

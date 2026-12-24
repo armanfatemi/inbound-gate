@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -603,4 +604,174 @@ func TestExamplePayloads(t *testing.T) {
 			}
 		}
 	}
+}
+
+// validate, test and send work for a slack source.
+func TestSlackCommands(t *testing.T) {
+	ag := newTestAgent(t)
+	dir := t.TempDir()
+	t.Setenv("SLACK_SIGNING_SECRET", "slack-secret")
+	t.Setenv("GATE_DELIVERY_SECRET", "dsec")
+	path := writeFile(t, dir, "s.yaml", `
+server: {listen: "127.0.0.1:0", admin_listen: "127.0.0.1:0"}
+storage: {path: `+filepath.Join(dir, "gate.db")+`}
+deliver: {url: "`+ag.srv.URL+`", secret_env: GATE_DELIVERY_SECRET}
+sources:
+  - {id: slack, kind: slack, secret_env: SLACK_SIGNING_SECRET, slack: {team_trust: {T0HOME0001: member}}}
+policy:
+  rules:
+    - {name: members, when: 'trust_at_least(min_trust, "member")', action: deliver}
+`)
+	fixtures := "../../internal/adapter/testdata/slack/"
+	mention, handshake := fixtures+"app_mention.json", fixtures+"url_verification.json"
+
+	if code, out, errOut := runCmd(t, "validate", "--config", path); code != 0 || !strings.Contains(out, "/in/slack") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCmd(t, "test", "--config", path, "--source", "slack", "--payload", mention, "--expect", "deliver"); code != 0 || !strings.Contains(out, "event.text") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCmd(t, "test", "--config", path, "--source", "slack", "--payload", handshake); code != 0 || !strings.Contains(out, "handshake: HTTP 200") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := runCmd(t, "test", "--config", path, "--source", "slack", "--payload", handshake, "--expect", "handshake"); code != 0 {
+		t.Fatal(errOut)
+	}
+
+	base, _, stop, _ := startServe(t, path)
+	defer stop()
+	for payload, want := range map[string]string{handshake: "200 OK 3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P", mention: "202 Accepted"} {
+		if code, out, errOut := runCmd(t, "send", "--config", path, "--url", base, "--source", "slack", "--payload", payload); code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("%d %q %q", code, out, errOut)
+		}
+	}
+	waitFor(t, "delivery", func() bool { return ag.count() == 1 })
+}
+
+// validate, test and send work for a linear source. The saved payload's time
+// is long past, so send has to put in the current one.
+func TestLinearCommands(t *testing.T) {
+	ag := newTestAgent(t)
+	dir := t.TempDir()
+	t.Setenv("LINEAR_WEBHOOK_SECRET", "linear-secret")
+	t.Setenv("GATE_DELIVERY_SECRET", "dsec")
+	path := writeFile(t, dir, "l.yaml", `
+server: {listen: "127.0.0.1:0", admin_listen: "127.0.0.1:0"}
+storage: {path: `+filepath.Join(dir, "gate.db")+`}
+deliver: {url: "`+ag.srv.URL+`", secret_env: GATE_DELIVERY_SECRET}
+sources:
+  - {id: linear, kind: linear, secret_env: LINEAR_WEBHOOK_SECRET}
+policy:
+  rules:
+    - {name: sessions, when: 'event.type == "agent_session.created" && !hidden_content', action: deliver}
+`)
+	payload := "../../internal/adapter/testdata/linear/AgentSessionEvent.created.json"
+
+	if code, out, errOut := runCmd(t, "validate", "--config", path); code != 0 || !strings.Contains(out, "/in/linear") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCmd(t, "test", "--config", path, "--source", "linear", "--payload", payload, "--expect", "deliver"); code != 0 || !strings.Contains(out, "promptContext") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	base, _, stop, _ := startServe(t, path)
+	defer stop()
+	for _, want := range []string{"accepted", "duplicate"} {
+		if code, out, errOut := runCmd(t, "send", "--config", path, "--url", base, "--source", "linear", "--payload", payload); code != 0 || !strings.Contains(out, "200 OK") || !strings.Contains(out, want) {
+			t.Fatalf("%d %q %q", code, out, errOut)
+		}
+	}
+	waitFor(t, "delivery", func() bool { return ag.count() == 1 })
+}
+
+// Every scheme, end to end: gate send signs with either secret of a
+// rotation and a running gate accepts it.
+func TestSendEverySchemeToRunningGate(t *testing.T) {
+	const sources = `
+  - {id: std, kind: generic, secret_env: CUR, previous_secret_env: PREV, signature: {scheme: standard-webhooks}}
+  - {id: stripe, kind: generic, secret_env: CUR, previous_secret_env: PREV, signature: {scheme: stripe}}
+  - {id: tok, kind: generic, secret_env: CUR, previous_secret_env: PREV, signature: {scheme: token, header: X-Token}}
+`
+	config := func(db, previous string) string {
+		return `
+server: {listen: "127.0.0.1:0", admin_listen: "127.0.0.1:0"}
+storage: {path: ` + db + `}
+deliver: {url: "http://127.0.0.1:1", secret_env: OUT}
+sources:` + strings.ReplaceAll(sources, ", previous_secret_env: PREV", previous)
+	}
+	dir := t.TempDir()
+	path := writeFile(t, dir, "g.yaml", config(filepath.Join(dir, "gate.db"), ", previous_secret_env: PREV"))
+	sender := writeFile(t, dir, "sender.yaml", config("unused.db", ""))
+	const cur, prev = "bmV3LXNlY3JldC1uZXctc2VjcmV0LW5l", "b2xkLXNlY3JldC1vbGQtc2VjcmV0LW9s"
+	t.Setenv("CUR", cur)
+	t.Setenv("PREV", prev)
+	t.Setenv("OUT", "dsec")
+
+	code, out, errOut := runCmd(t, "validate", "--config", path)
+	if code != 0 || strings.Count(out, "rotation active") != 3 || !strings.Contains(out, "TOKEN ONLY") || !strings.Contains(out, "Warning:   tok: scheme token does not cover the body") {
+		t.Fatalf("%d %s %s", code, out, errOut)
+	}
+	base, _, stop, stderr := startServe(t, path)
+	n := 0
+	send := func(source string) int {
+		n++
+		p := writeFile(t, dir, "p.json", fmt.Sprintf(`{"n":%d}`, n))
+		code, _, _ := runCmd(t, "send", "--config", sender, "--url", base, "--source", source, "--payload", p)
+		return code
+	}
+	for secret, want := range map[string]int{cur: 0, prev: 0, "cmV0aXJlZC1yZXRpcmVkLXJldGlyZWQt": 1} {
+		t.Setenv("CUR", secret) // the sender's view; the running gate has loaded its own
+		for _, s := range []string{"std", "stripe", "tok"} {
+			if got := send(s); got != want {
+				t.Errorf("%s: exit %d, want %d", s, got, want)
+			}
+		}
+	}
+	stop()
+	log := stderr.String()
+	if !strings.Contains(log, "scheme token does not cover the body") || !strings.Contains(log, "secret rotation active") {
+		t.Errorf("start-up log: %s", log)
+	}
+	for _, leak := range []string{cur, prev, "CUR", "PREV"} {
+		if strings.Contains(log, leak) {
+			t.Errorf("log contains %q", leak)
+		}
+	}
+}
+
+// validate, test and send work for gitlab sources with either scheme.
+func TestGitLabCommands(t *testing.T) {
+	ag := newTestAgent(t)
+	dir := t.TempDir()
+	t.Setenv("GITLAB_SIGNING_TOKEN", "whsec_Z2l0bGFiLXNpZ25pbmcta2V5LTAxMjM0NTY3ODlhYmM=")
+	t.Setenv("GITLAB_SECRET_TOKEN", "a-secret-token")
+	t.Setenv("GATE_DELIVERY_SECRET", "dsec")
+	path := writeFile(t, dir, "g.yaml", `
+server: {listen: "127.0.0.1:0", admin_listen: "127.0.0.1:0"}
+storage: {path: `+filepath.Join(dir, "gate.db")+`}
+deliver: {url: "`+ag.srv.URL+`", secret_env: GATE_DELIVERY_SECRET}
+sources:
+  - {id: gitlab, kind: gitlab, secret_env: GITLAB_SIGNING_TOKEN, signature: {scheme: standard-webhooks}, gitlab: {trusted_users: {101: member}}}
+  - {id: old, kind: gitlab, secret_env: GITLAB_SECRET_TOKEN, signature: {scheme: token}}
+policy:
+  rules:
+    - {name: members, when: 'source.verified && trust_at_least(min_trust, "member")', action: deliver}
+`)
+	fixtures := "../../internal/adapter/testdata/gitlab/"
+	code, out, errOut := runCmd(t, "validate", "--config", path)
+	if code != 0 || strings.Count(out, "TOKEN ONLY") != 1 || !strings.Contains(out, "Warning:   old: scheme token does not cover the body") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	for source, want := range map[string]string{"gitlab": "deliver", "old": "quarantine"} {
+		if code, out, errOut := runCmd(t, "test", "--config", path, "--source", source, "--payload", fixtures+"confidential_issue.open.json", "--expect", want); code != 0 || !strings.Contains(out, "confidential_issue.open") {
+			t.Fatalf("%s: %d %q %q", source, code, out, errOut)
+		}
+	}
+	base, _, stop, _ := startServe(t, path)
+	defer stop()
+	for _, source := range []string{"gitlab", "old"} {
+		if code, out, errOut := runCmd(t, "send", "--config", path, "--url", base, "--source", source, "--payload", fixtures+"confidential_issue.open.json"); code != 0 || !strings.Contains(out, "202 Accepted") {
+			t.Fatalf("%s: %d %q %q", source, code, out, errOut)
+		}
+	}
+	waitFor(t, "delivery", func() bool { return ag.count() == 1 })
 }

@@ -18,6 +18,8 @@ import (
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
 
+func static(s Settings) func() Settings { return func() Settings { return s } }
+
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "g.db"))
@@ -30,9 +32,14 @@ func openStore(t *testing.T) *store.Store {
 
 func queue(t *testing.T, s *store.Store, id, url string) {
 	t.Helper()
+	queueTo(t, s, id, "", url)
+}
+
+func queueTo(t *testing.T, s *store.Store, id, dest, url string) {
+	t.Helper()
 	env, _ := json.Marshal(envelope.Envelope{EnvelopeID: id, Event: envelope.Event{Type: "issues.opened"}, Policy: envelope.Decision{Action: "deliver"}})
 	if err := s.Commit(context.Background(), store.Commit{Source: "gh", Keys: []string{"k:" + id}, At: time.Now(), Action: "deliver",
-		EnvelopeID: id, EventType: "issues.opened", URL: url, Envelope: env}); err != nil {
+		EnvelopeID: id, EventType: "issues.opened", Destination: dest, URL: url, Envelope: env}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -51,7 +58,7 @@ func TestRunDeliversOnWakeAndStops(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	var buf bytes.Buffer
 	m := audit.NewMetrics()
-	d := &Deliverer{Store: s, Keys: [][]byte{[]byte("k")}, MaxAttempts: 3, Audit: audit.New(false, &buf), Metrics: m, Wake: wake, Poll: time.Hour}
+	d := &Deliverer{Store: s, Settings: static(Settings{Keys: [][]byte{[]byte("k")}, MaxAttempts: 3}), Audit: audit.New(false, &buf), Metrics: m, Wake: wake, Poll: time.Hour}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { d.Run(ctx); close(done) }()
@@ -86,7 +93,7 @@ func TestRunWakesForScheduledRetry(t *testing.T) {
 	defer srv.Close()
 	s := openStore(t)
 	queue(t, s, "e1", srv.URL)
-	d := &Deliverer{Store: s, Keys: [][]byte{[]byte("k")}, MaxAttempts: 3, Audit: audit.New(false),
+	d := &Deliverer{Store: s, Settings: static(Settings{Keys: [][]byte{[]byte("k")}, MaxAttempts: 3}), Audit: audit.New(false),
 		Backoff: func(int) time.Duration { return 50 * time.Millisecond }, Poll: time.Hour}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -107,7 +114,7 @@ func TestUnreachableAgentRetriesThenQuarantines(t *testing.T) {
 	s := openStore(t)
 	queue(t, s, "e1", "http://127.0.0.1:1/unreachable")
 	var buf bytes.Buffer
-	d := &Deliverer{Store: s, MaxAttempts: 2, Audit: audit.New(false, &buf), Backoff: func(int) time.Duration { return 0 }}
+	d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 2}), Audit: audit.New(false, &buf), Backoff: func(int) time.Duration { return 0 }}
 	ctx := context.Background()
 	if n, err := d.RunOnce(ctx); n != 1 || err != nil {
 		t.Fatal(n, err)
@@ -127,7 +134,7 @@ func TestUnreachableAgentRetriesThenQuarantines(t *testing.T) {
 func TestBadURLAndCancelledContext(t *testing.T) {
 	s := openStore(t)
 	queue(t, s, "e1", "http://bad host/")
-	d := &Deliverer{Store: s, MaxAttempts: 1, Audit: audit.New(false)}
+	d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 1}), Audit: audit.New(false)}
 	if _, err := d.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -170,14 +177,14 @@ func TestBackoff(t *testing.T) {
 
 func TestQuarantinedEnvelope(t *testing.T) {
 	raw, typ := quarantinedEnvelope([]byte("not json"), "x")
-	if string(raw) != "not json" || typ != "unknown" {
+	if string(raw) != "not json" || typ.eventType != "unknown" {
 		t.Fatal("undecodable envelopes are kept as is")
 	}
 	in, _ := json.Marshal(envelope.Envelope{Event: envelope.Event{Type: "t"}, Policy: envelope.Decision{Action: "deliver"}})
 	raw, typ = quarantinedEnvelope(in, "why")
 	var e envelope.Envelope
 	_ = json.Unmarshal(raw, &e)
-	if typ != "t" || e.Policy.Action != "quarantine" || e.Policy.Reason != "why" {
+	if typ.eventType != "t" || e.Policy.Action != "quarantine" || e.Policy.Reason != "why" {
 		t.Fatalf("%+v", e.Policy)
 	}
 }
@@ -194,11 +201,11 @@ func TestReleasedEventFailingAgainReturnsToQuarantine(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	queue(t, s, "e1", srv.URL)
-	d := &Deliverer{Store: s, MaxAttempts: 3, Audit: audit.New(false)}
+	d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 3}), Audit: audit.New(false)}
 	if _, err := d.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Release(ctx, "e1", []byte(`{"released":true}`), time.Now()); err != nil {
+	if err := s.Release(ctx, "e1", store.Lane{URL: srv.URL}, []byte(`{"released":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
@@ -215,5 +222,31 @@ func TestReleasedEventFailingAgainReturnsToQuarantine(t *testing.T) {
 	}
 	if n, _ := s.OutboxDepth(ctx); n != 0 {
 		t.Fatalf("outbox %d", n)
+	}
+}
+
+// The audit record of a failed delivery names the event's type, rule and
+// trust, which quarantine alerts are built from.
+func TestFailedDeliveryRecordDescribesTheEvent(t *testing.T) {
+	s := openStore(t)
+	env, _ := json.Marshal(envelope.Envelope{EnvelopeID: "e1", Event: envelope.Event{Type: "issues.opened"},
+		Untrusted: []envelope.Field{{Author: envelope.Author{Trust: "owner"}}, {Author: envelope.Author{Trust: "external"}}},
+		Policy:    envelope.Decision{Rule: "maintainers", Action: "deliver"}})
+	if err := s.Commit(context.Background(), store.Commit{Source: "gh", Keys: []string{"k"}, At: time.Now(), Action: "deliver",
+		EnvelopeID: "e1", URL: "http://127.0.0.1:1", Envelope: env}); err != nil {
+		t.Fatal(err)
+	}
+	log := audit.New(false)
+	var got audit.Record
+	log.AddSink(func(r audit.Record) { got = r })
+	d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 1}), Audit: log}
+	if _, err := d.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got.Stage != audit.StageDeliveryFailed || got.EventType != "issues.opened" || got.Rule != "maintainers" || got.MinTrust != "external" {
+		t.Fatalf("%+v", got)
+	}
+	if q, _ := s.GetQuarantine(context.Background(), "e1"); q.Rule != "maintainers" {
+		t.Fatalf("stored rule %q", q.Rule)
 	}
 }
