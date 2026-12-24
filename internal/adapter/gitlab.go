@@ -188,6 +188,9 @@ func (g *gitlab) Adapt(r Request) (*Event, error) {
 		if action == nil {
 			action = doc["action"]
 		}
+		if action == nil && kind == "emoji" {
+			action = doc["event_type"] // award or revoke; GitLab sends no action
+		}
 		if action != nil {
 			if !glMatch(reGitLabKind)(action) {
 				return nil, fmt.Errorf("%w: action %q is not an identifier", ErrMalformed, truncateForError(str(action)))

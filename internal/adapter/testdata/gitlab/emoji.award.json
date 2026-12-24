@@ -31,7 +31,6 @@
     "awardable_type": "Note",
     "awardable_id": 1241,
     "updated_at": "2026-11-02T10:30:00.000Z",
-    "action": "award",
     "awarded_on_url": "https://gitlab.example.com/acme/app/-/issues/23#note_1241"
   },
   "note": {
