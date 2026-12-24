@@ -70,6 +70,7 @@ function policyPanel(policy) {
           h("div", { class: "name" }, r.name),
           r.reason ? h("div", { class: "reason" }, r.reason) : null,
           h("code", { class: "expr" }, r.when || "true  (always matches)"),
+          r.to ? h("div", { class: "reason" }, "Delivers to ", h("code", {}, r.to)) : null,
           r.redact && r.redact.length ? h("div", { class: "reason" }, "Redacts ", r.redact.map((p) => h("code", {}, p + " "))) : null),
         actionBadge(r.action))),
       h("li", { class: "otherwise" },
@@ -103,6 +104,10 @@ registerView({
             h("dt", {}, "Timeout"), h("dd", {}, d.timeout),
             h("dt", {}, "Attempts"), h("dd", {}, `${d.max_attempts}, then quarantine`),
             h("dt", {}, "Signing"), h("dd", {}, d.signing_keys > 1 ? "Two secrets (rotation in progress)" : "One secret"))),
+          cfg.destinations.length ? panel("Destinations", { hint: "Chosen by policy rules" }, h("dl", { class: "kv" }, cfg.destinations.map((x) => [
+            h("dt", {}, x.name),
+            h("dd", {}, h("code", {}, x.url), h("span", { class: "muted" }, `${x.timeout}, ${x.own_secret ? "own signing secret" : "signs with the default secret"}`)),
+          ]))) : null,
           panel("Detectors", {}, cfg.detectors.length ? h("dl", { class: "kv" }, cfg.detectors.map((x) => [
             h("dt", {}, x.name),
             h("dd", {}, h("span", { class: "chip" }, x.transport), h("code", {}, x.target), h("span", { class: "muted" }, `${x.timeout}, on error ${x.on_error}`)),

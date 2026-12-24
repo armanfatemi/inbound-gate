@@ -49,11 +49,21 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) err
 		fmt.Fprintf(stdout, "  POST /in/%-20s %-8s %s\n", s.ID, s.Kind, signed)
 	}
 	fmt.Fprintf(stdout, "Deliver:   %s\n", cfg.Deliver.URL)
+	for _, name := range cfg.DestinationNames() {
+		signing := "own signing secret"
+		if with := sharedSecret(cfg, name); len(with) > 0 {
+			signing = "SHARES a signing secret with " + strings.Join(with, ", ")
+		}
+		fmt.Fprintf(stdout, "  to %-21s %s (%s)\n", name, config.SafeURL(cfg.Destinations[name].URL), signing)
+	}
 	fmt.Fprintf(stdout, "Policy:    %d rules, default %s\n", len(cfg.Policy.Rules), cfg.Policy.Default)
 	for _, r := range cfg.Policy.Rules {
 		when := r.When
 		if when == "" {
 			when = "(always)"
+		}
+		if r.To != "" {
+			when += "  -> " + r.To
 		}
 		fmt.Fprintf(stdout, "  %-24s %-10s %s\n", r.Name, r.Action, when)
 	}
@@ -138,7 +148,7 @@ Examples:
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(out.Envelope)
 	} else {
-		printTestResult(stdout, src, out, *verify)
+		printTestResult(stdout, cfg, src, out, *verify)
 	}
 	if *expect != "" && *expect != action {
 		return fmt.Errorf("expected %s, got %s", *expect, action)
@@ -149,7 +159,7 @@ Examples:
 	return nil
 }
 
-func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify bool) {
+func printTestResult(w io.Writer, cfg *config.Config, src *config.Source, out gate.Outcome, verify bool) {
 	sig := "skipped (use --verify to check it)"
 	if verify {
 		sig = "verified"
@@ -167,6 +177,13 @@ func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify b
 		reason = "-"
 	}
 	fmt.Fprintf(tw, "decision:\t%s, rule %q, reason: %s\n", strings.ToUpper(string(e.Policy.Action)), e.Policy.Rule, reason)
+	if out.Destination != "" {
+		url := src.DeliverURL
+		if d := cfg.Destinations[out.Destination]; d != nil {
+			url = d.URL
+		}
+		fmt.Fprintf(tw, "destination:\t%s (%s)\n", out.Destination, config.SafeURL(url))
+	}
 	for _, d := range e.Detectors {
 		if d.Error != "" {
 			fmt.Fprintf(tw, "detector:\t%s failed: %s\n", d.Detector, d.Error)
@@ -245,11 +262,12 @@ func cmdQuarantine(ctx context.Context, args []string, stdout, stderr io.Writer)
 Usage:
   gate quarantine list [--status held|released|dropped|all]
   gate quarantine show <envelope id>
-  gate quarantine release <envelope id>
+  gate quarantine release <envelope id> [--to <destination>]
   gate quarantine drop <envelope id>`)
 	cfgPath := configFlag(fs)
 	status := fs.String("status", "held", "for list: held, released, dropped or all")
 	limit := fs.Int("limit", 50, "for list: how many to show")
+	to := fs.String("to", "", "for release: a name from destinations, or default for the source's default (default: where it is held for)")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -268,6 +286,9 @@ Usage:
 	defer func() { _ = st.Close() }()
 
 	sub, rest := fs.Arg(0), fs.Args()[1:]
+	if *to != "" && sub != "release" {
+		return fmt.Errorf("%w: --to is only for release", errUsage)
+	}
 	needID := func() (string, error) {
 		if len(rest) != 1 {
 			return "", fmt.Errorf("%w: %s needs one envelope id", errUsage, sub)
@@ -303,7 +324,11 @@ Usage:
 		if err != nil {
 			return friendlyStoreErr(err, id)
 		}
-		fmt.Fprintf(stdout, "status: %s\nreason: %s\nheld since: %s\n\n", q.Status, q.Reason, q.CreatedAt.Local().Format(time.DateTime))
+		dest := q.Destination
+		if dest == "" {
+			dest = config.DefaultDestination
+		}
+		fmt.Fprintf(stdout, "status: %s\nreason: %s\nheld since: %s\ndestination: %s\n\n", q.Status, q.Reason, q.CreatedAt.Local().Format(time.DateTime), dest)
 		var pretty bytes.Buffer
 		if json.Indent(&pretty, q.Envelope, "", "  ") == nil {
 			fmt.Fprintln(stdout, pretty.String())
@@ -335,7 +360,7 @@ Usage:
 			by = "cli:" + u
 		}
 		if sub == "release" {
-			err = g.Release(ctx, id, by)
+			err = g.ReleaseTo(ctx, id, by, *to)
 		} else {
 			err = g.Drop(ctx, id, by)
 		}

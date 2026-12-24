@@ -30,6 +30,7 @@ const (
 	deliverySecret = "delivery-secret-value-5678"
 	adminToken     = "admin-token-value-9012"
 	detectorToken  = "detector-token-value-3456"
+	destSecret     = "destination-secret-value-7890"
 )
 
 func testConfig(withToken, storeContent bool) string {
@@ -45,6 +46,8 @@ deliver:
   url: http://user:pass-in-url@127.0.0.1:1/events?key=query-secret
   secret_env: OUT
   max_attempts: 1
+destinations:
+  owners: {url: "http://user:pass-in-url@127.0.0.1:2/?key=query-secret", secret_env: DEST}
 sources:
   - id: github
     kind: github
@@ -74,6 +77,7 @@ policy:
     - name: maintainers
       when: trust_at_least(min_trust, "collaborator")
       action: deliver
+      to: owners
 ui:
   enabled: true
   store_content: ` + fmt.Sprint(storeContent) + `
@@ -91,7 +95,7 @@ type harness struct {
 
 func newHarness(t *testing.T, withToken, storeContent bool) *harness {
 	t.Helper()
-	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "ADMIN": adminToken}
+	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "DEST": destSecret, "ADMIN": adminToken}
 	cfg, err := config.Parse([]byte(testConfig(withToken, storeContent)), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -424,12 +428,12 @@ func TestConfigViewHasNoSecrets(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, "pass-in-url", "query-secret", "Authorization"} {
+	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, destSecret, "DEST", "pass-in-url", "query-secret", "Authorization"} {
 		if strings.Contains(body, secret) {
 			t.Errorf("config view contains %q", secret)
 		}
 	}
-	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `http://127.0.0.1:1/events`, `"X-Sig"`} {
+	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `http://127.0.0.1:1/events`, `"X-Sig"`, `"to":"owners"`, `"name":"owners"`, `http://127.0.0.1:2/`, `"own_secret":true`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("config view missing %s", want)
 		}

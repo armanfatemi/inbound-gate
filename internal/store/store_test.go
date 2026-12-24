@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +26,8 @@ func open(t *testing.T) *Store {
 }
 
 var t0 = time.Unix(1_800_000_000, 0)
+
+var agentLane = Lane{URL: "http://agent"}
 
 func commit(id, action string, keys ...string) Commit {
 	return Commit{Source: "gh", Keys: keys, DedupeAfter: t0.Add(-time.Hour), At: t0, Action: action,
@@ -95,15 +101,15 @@ func TestConcurrentDuplicateCommits(t *testing.T) {
 
 func TestOutboxLifecycle(t *testing.T) {
 	s := open(t)
-	if _, ok, _ := s.NextDue(ctx); ok {
-		t.Fatal("empty outbox has no due time")
+	if lanes, err := s.Lanes(ctx); err != nil || len(lanes) != 0 {
+		t.Fatal("empty outbox has no lanes", lanes, err)
 	}
 	for _, id := range []string{"a", "b"} {
 		if err := s.Commit(ctx, commit(id, "deliver", "k:"+id)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	due, err := s.Due(ctx, t0, 10)
+	due, err := s.Due(ctx, agentLane, t0, 10)
 	if err != nil || len(due) != 2 {
 		t.Fatalf("due %d (%v)", len(due), err)
 	}
@@ -119,14 +125,14 @@ func TestOutboxLifecycle(t *testing.T) {
 	if err := s.Delivered(ctx, "b"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("got %v", err)
 	}
-	if due, _ := s.Due(ctx, t0, 10); len(due) != 0 {
+	if due, _ := s.Due(ctx, agentLane, t0, 10); len(due) != 0 {
 		t.Fatal("retried item should not be due yet")
 	}
-	next, ok, _ := s.NextDue(ctx)
-	if !ok || !next.Equal(t0.Add(time.Minute)) {
-		t.Fatalf("next due %v", next)
+	lanes, _ := s.Lanes(ctx)
+	if len(lanes) != 1 || lanes[0].Lane != agentLane || !lanes[0].Next.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("lanes %+v", lanes)
 	}
-	due, _ = s.Due(ctx, t0.Add(time.Minute), 10)
+	due, _ = s.Due(ctx, agentLane, t0.Add(time.Minute), 10)
 	if len(due) != 1 || due[0].Attempts != 1 || due[0].LastError != "503" {
 		t.Fatalf("retry state lost: %+v", due)
 	}
@@ -163,16 +169,16 @@ func TestQuarantineReleaseAndDrop(t *testing.T) {
 	if string(got.Original) != "raw" {
 		t.Fatal("original not retained")
 	}
-	if err := s.Release(ctx, "q1", []byte(`{"released":true}`), t0.Add(time.Second)); err != nil {
+	if err := s.Release(ctx, "q1", agentLane, []byte(`{"released":true}`), t0.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Release(ctx, "q1", nil, t0); !errors.Is(err, ErrNotHeld) {
+	if err := s.Release(ctx, "q1", agentLane, nil, t0); !errors.Is(err, ErrNotHeld) {
 		t.Fatalf("double release: %v", err)
 	}
-	if err := s.Release(ctx, "missing", nil, t0); !errors.Is(err, ErrNotFound) {
+	if err := s.Release(ctx, "missing", agentLane, nil, t0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("got %v", err)
 	}
-	due, _ := s.Due(ctx, t0.Add(time.Second), 10)
+	due, _ := s.Due(ctx, agentLane, t0.Add(time.Second), 10)
 	if len(due) != 1 || string(due[0].Envelope) != `{"released":true}` {
 		t.Fatalf("released envelope not queued: %+v", due)
 	}
@@ -250,5 +256,169 @@ func TestQuarantineCounts(t *testing.T) {
 	}
 	if s.DB() == nil {
 		t.Fatal("DB should be exposed")
+	}
+}
+
+func TestLanesAreIndependentAndOrdered(t *testing.T) {
+	s := open(t)
+	add := func(id, dest, url string, at time.Time) {
+		t.Helper()
+		c := commit(id, "deliver", "k:"+id)
+		c.Destination, c.URL, c.At = dest, url, at
+		if err := s.Commit(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 200 {
+		add(fmt.Sprintf("busy%03d", i), "", "http://a", t0)
+	}
+	add("late", "triage", "", t0.Add(time.Second))
+	add("early", "triage", "", t0)
+	add("other", "", "http://b", t0.Add(time.Minute))
+	lanes, err := s.Lanes(ctx)
+	want := []LaneDue{
+		{Lane{URL: "http://a"}, time.UnixMilli(t0.UnixMilli())},
+		{Lane{URL: "http://b"}, time.UnixMilli(t0.Add(time.Minute).UnixMilli())},
+		{Lane{Destination: "triage"}, time.UnixMilli(t0.UnixMilli())},
+	}
+	if err != nil || !slices.Equal(lanes, want) {
+		t.Fatalf("lanes %+v (%v)", lanes, err)
+	}
+	due, err := s.Due(ctx, Lane{Destination: "triage"}, t0.Add(time.Second), 50)
+	if err != nil || len(due) != 2 || due[0].EnvelopeID != "early" || due[1].EnvelopeID != "late" || due[0].Destination != "triage" {
+		t.Fatalf("a full lane hid or reordered another: %+v (%v)", due, err)
+	}
+	// Equal times keep the order of arrival.
+	due, _ = s.Due(ctx, Lane{URL: "http://a"}, t0, 3)
+	if due[0].EnvelopeID != "busy000" || due[1].EnvelopeID != "busy001" || due[2].EnvelopeID != "busy002" {
+		t.Fatalf("%+v", due)
+	}
+}
+
+// Finding work must stay an index lookup however long the queue is.
+func TestLaneQueriesUseTheIndex(t *testing.T) {
+	s := open(t)
+	for _, q := range []string{
+		`SELECT destination, url, next_attempt_at FROM outbox WHERE (destination, url) > ('a', 'b') ORDER BY destination, url, next_attempt_at LIMIT 1`,
+		`SELECT envelope_id FROM outbox WHERE destination = '' AND url = 'b' AND next_attempt_at <= 5 ORDER BY next_attempt_at, created_at, rowid LIMIT 1`,
+	} {
+		rows, err := s.db.Query(`EXPLAIN QUERY PLAN ` + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan string
+		for rows.Next() {
+			var a, b, c int
+			var d string
+			if err := rows.Scan(&a, &b, &c, &d); err != nil {
+				t.Fatal(err)
+			}
+			plan += d + "\n"
+		}
+		_ = rows.Close()
+		if !strings.Contains(plan, "SEARCH outbox USING") || !strings.Contains(plan, "outbox_lane_idx") || strings.Contains(plan, "TEMP B-TREE") {
+			t.Errorf("%s\n%s", q, plan)
+		}
+	}
+}
+
+func TestReleaseToAnotherLaneSticks(t *testing.T) {
+	s := open(t)
+	if err := s.Commit(ctx, commit("q", "quarantine", "k")); err != nil {
+		t.Fatal(err)
+	}
+	to := Lane{Destination: "restricted"}
+	if err := s.Release(ctx, "q", to, []byte(`{}`), t0); err != nil {
+		t.Fatal(err)
+	}
+	if due, _ := s.Due(ctx, to, t0, 5); len(due) != 1 {
+		t.Fatalf("%+v", due)
+	}
+	if err := s.FailToQuarantine(ctx, "q", "t", "delivery_failed", []byte(`{}`), t0); err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := s.GetQuarantine(ctx, "q"); q.Destination != "restricted" || q.URL != "" || q.Status != StatusHeld {
+		t.Fatalf("a failed release must stay bound to where it was sent: %+v", q)
+	}
+}
+
+// oldSchema is the outbox and quarantine of v0.1.0.
+const oldSchema = `
+CREATE TABLE outbox (
+	envelope_id     TEXT PRIMARY KEY,
+	source_id       TEXT NOT NULL,
+	url             TEXT NOT NULL,
+	envelope        BLOB NOT NULL,
+	attempts        INTEGER NOT NULL DEFAULT 0,
+	next_attempt_at INTEGER NOT NULL,
+	last_error      TEXT NOT NULL DEFAULT '',
+	created_at      INTEGER NOT NULL
+);
+CREATE INDEX outbox_due_idx ON outbox(next_attempt_at);
+CREATE TABLE quarantine (
+	envelope_id TEXT PRIMARY KEY,
+	source_id   TEXT NOT NULL,
+	event_type  TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	reason      TEXT NOT NULL,
+	envelope    BLOB NOT NULL,
+	original    BLOB,
+	status      TEXT NOT NULL DEFAULT 'held',
+	created_at  INTEGER NOT NULL,
+	updated_at  INTEGER NOT NULL
+);
+INSERT INTO outbox(envelope_id, source_id, url, envelope, attempts, next_attempt_at, created_at) VALUES('o1', 'gh', 'http://agent', '{}', 3, 5, 5);
+INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, created_at, updated_at) VALUES('q1', 'gh', 't', 'http://agent', 'r', '{}', 5, 5);
+`
+
+func TestMigratesOldDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(oldSchema); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	// The server and a CLI command may both be first to open it.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, err := Open(path)
+			if err != nil {
+				t.Errorf("concurrent migration: %v", err)
+				return
+			}
+			_ = s.Close()
+		}()
+	}
+	wg.Wait()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	due, err := s.Due(ctx, agentLane, t0, 5)
+	if err != nil || len(due) != 1 || due[0].EnvelopeID != "o1" || due[0].Attempts != 3 {
+		t.Fatalf("queued event lost: %+v (%v)", due, err)
+	}
+	q, err := s.GetQuarantine(ctx, "q1")
+	if err != nil || q.Destination != "" || q.URL != "http://agent" {
+		t.Fatalf("held event changed: %+v (%v)", q, err)
+	}
+	if err := s.Release(ctx, "q1", agentLane, []byte(`{}`), t0); err != nil {
+		t.Fatal(err)
+	}
+	// An older gate can still insert after a downgrade.
+	if _, err := s.db.Exec(`INSERT INTO outbox(envelope_id, source_id, url, envelope, next_attempt_at, created_at) VALUES('o2', 'gh', 'http://agent', '{}', 6, 6)`); err != nil {
+		t.Fatal(err)
+	}
+	if due, _ := s.Due(ctx, agentLane, t0, 5); len(due) != 3 {
+		t.Fatalf("%+v", due)
 	}
 }

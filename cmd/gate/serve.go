@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -103,14 +104,19 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	errs := make(chan error, 2)
 
 	d := &deliver.Deliverer{
-		Store:       st,
-		Client:      &http.Client{Timeout: cfg.Deliver.Timeout.D()},
-		Keys:        cfg.Deliver.Keys,
-		MaxAttempts: cfg.Deliver.MaxAttempts,
-		Audit:       auditLog,
-		Metrics:     metrics,
-		Log:         log,
-		Wake:        g.Wake(),
+		Store:        st,
+		Keys:         cfg.Deliver.Keys,
+		Timeout:      cfg.Deliver.Timeout.D(),
+		Destinations: map[string]deliver.Destination{},
+		Concurrency:  cfg.Deliver.Concurrency,
+		MaxAttempts:  cfg.Deliver.MaxAttempts,
+		Audit:        auditLog,
+		Metrics:      metrics,
+		Log:          log,
+		Wake:         g.Wake(),
+	}
+	for name, dest := range cfg.Destinations {
+		d.Destinations[name] = deliver.Destination{URL: dest.URL, Keys: dest.Keys, Timeout: dest.Timeout.D()}
 	}
 	wg.Add(2)
 	go func() { defer wg.Done(); d.Run(runCtx) }()
@@ -149,6 +155,16 @@ func serve(ctx context.Context, cfg *config.Config, stdout, stderr io.Writer, re
 	}
 	if insecureURL(cfg.Deliver.URL) {
 		log.Warn("deliver.url uses plain http to a non-local host; envelopes are signed but not encrypted in transit", "url", cfg.Deliver.URL)
+	}
+	for _, name := range cfg.DestinationNames() {
+		dest := cfg.Destinations[name]
+		log.Info("destination ready", "name", name, "url", config.SafeURL(dest.URL))
+		if with := sharedSecret(cfg, name); len(with) > 0 {
+			log.Warn("destination shares its signing secret, so whoever holds it can forge envelopes for each of them; give it its own secret_env", "name", name, "shared_with", strings.Join(with, ", "))
+		}
+		if insecureURL(dest.URL) {
+			log.Warn("destination url uses plain http to a non-local host; envelopes are signed but not encrypted in transit", "name", name, "url", config.SafeURL(dest.URL))
+		}
 	}
 	if ready != nil {
 		ready <- [2]string{ln.Addr().String(), adminLn.Addr().String()}
@@ -208,6 +224,32 @@ func prune(ctx context.Context, st *store.Store, window time.Duration, log *slog
 		case <-t.C:
 		}
 	}
+}
+
+// sharedSecret lists the other destinations that have a signing secret in
+// common with the named one.
+func sharedSecret(cfg *config.Config, name string) []string {
+	mine := cfg.Destinations[name].Keys
+	overlap := func(keys [][]byte) bool {
+		for _, a := range mine {
+			for _, b := range keys {
+				if bytes.Equal(a, b) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	var out []string
+	if overlap(cfg.Deliver.Keys) {
+		out = append(out, config.DefaultDestination)
+	}
+	for _, other := range cfg.DestinationNames() {
+		if other != name && overlap(cfg.Destinations[other].Keys) {
+			out = append(out, other)
+		}
+	}
+	return out
 }
 
 func insecureURL(raw string) bool {

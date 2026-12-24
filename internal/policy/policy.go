@@ -40,6 +40,7 @@ type Decision struct {
 	Rule   string
 	Action envelope.Action
 	Reason string
+	To     string           // named destination, or "" for the default; deliver only
 	Redact []*regexp.Regexp // field-name patterns to redact; deliver only
 }
 
@@ -70,6 +71,7 @@ type rule struct {
 	prg    cel.Program // nil means always matches
 	action envelope.Action
 	reason string
+	to     string
 	redact []*regexp.Regexp
 }
 
@@ -120,7 +122,7 @@ func Compile(p config.Policy, detectorNames []string) (*Engine, error) {
 	e := &Engine{def: envelope.Action(p.Default), detectors: detectorNames}
 	var problems []string
 	for i, r := range p.Rules {
-		cr := rule{name: r.Name, action: envelope.Action(r.Action), reason: r.Reason}
+		cr := rule{name: r.Name, action: envelope.Action(r.Action), reason: r.Reason, to: r.To}
 		where := fmt.Sprintf("policy.rules[%d] (%s)", i, r.Name)
 		if strings.TrimSpace(r.When) != "" {
 			ast, iss := env.Compile(r.When)
@@ -194,7 +196,7 @@ func (e *Engine) Decide(in Input) Decision {
 				continue
 			}
 		}
-		return Decision{Rule: r.name, Action: r.action, Reason: r.reason, Redact: r.redact}
+		return Decision{Rule: r.name, Action: r.action, Reason: r.reason, To: r.to, Redact: r.redact}
 	}
 	return Decision{Rule: DefaultRule, Action: e.def, Reason: "no rule matched"}
 }

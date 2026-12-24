@@ -30,9 +30,14 @@ func openStore(t *testing.T) *store.Store {
 
 func queue(t *testing.T, s *store.Store, id, url string) {
 	t.Helper()
+	queueTo(t, s, id, "", url)
+}
+
+func queueTo(t *testing.T, s *store.Store, id, dest, url string) {
+	t.Helper()
 	env, _ := json.Marshal(envelope.Envelope{EnvelopeID: id, Event: envelope.Event{Type: "issues.opened"}, Policy: envelope.Decision{Action: "deliver"}})
 	if err := s.Commit(context.Background(), store.Commit{Source: "gh", Keys: []string{"k:" + id}, At: time.Now(), Action: "deliver",
-		EnvelopeID: id, EventType: "issues.opened", URL: url, Envelope: env}); err != nil {
+		EnvelopeID: id, EventType: "issues.opened", Destination: dest, URL: url, Envelope: env}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -198,7 +203,7 @@ func TestReleasedEventFailingAgainReturnsToQuarantine(t *testing.T) {
 	if _, err := d.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Release(ctx, "e1", []byte(`{"released":true}`), time.Now()); err != nil {
+	if err := s.Release(ctx, "e1", store.Lane{URL: srv.URL}, []byte(`{"released":true}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {

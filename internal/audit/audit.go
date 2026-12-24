@@ -46,6 +46,7 @@ type Record struct {
 	Fields        []Field                   `json:"fields,omitempty"`
 	Redacted      []string                  `json:"redacted,omitempty"`
 	Detectors     []envelope.DetectorResult `json:"detectors,omitempty"`
+	Destination   string                    `json:"destination,omitempty"` // where it is being delivered: a name from destinations, or "default"
 	Attempt       int                       `json:"attempt,omitempty"`
 	LatencyMS     float64                   `json:"latency_ms,omitempty"`
 	DryRun        bool                      `json:"dry_run,omitempty"`

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/history"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
@@ -310,6 +311,8 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, done string, fn fun
 		writeJSON(w, http.StatusOK, map[string]string{"status": done})
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no quarantined event with that id")
+	case errors.Is(err, config.ErrNoDestination):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotHeld):
 		writeError(w, http.StatusConflict, "this event was already released or dropped")
 	default:

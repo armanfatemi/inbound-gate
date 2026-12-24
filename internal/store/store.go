@@ -41,9 +41,9 @@ CREATE TABLE IF NOT EXISTS outbox (
 	attempts        INTEGER NOT NULL DEFAULT 0,
 	next_attempt_at INTEGER NOT NULL,
 	last_error      TEXT NOT NULL DEFAULT '',
-	created_at      INTEGER NOT NULL
+	created_at      INTEGER NOT NULL,
+	destination     TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS outbox_due_idx ON outbox(next_attempt_at);
 
 CREATE TABLE IF NOT EXISTS quarantine (
 	envelope_id TEXT PRIMARY KEY,
@@ -55,10 +55,80 @@ CREATE TABLE IF NOT EXISTS quarantine (
 	original    BLOB,
 	status      TEXT NOT NULL DEFAULT 'held',
 	created_at  INTEGER NOT NULL,
-	updated_at  INTEGER NOT NULL
+	updated_at  INTEGER NOT NULL,
+	destination TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS quarantine_status_idx ON quarantine(status, created_at);
 `
+
+// addedColumns are columns newer than the first release, added to databases
+// created before them. Each needs a default, so that an older gate can still
+// write to the file.
+var addedColumns = []struct{ table, column, def string }{
+	{"outbox", "destination", "TEXT NOT NULL DEFAULT ''"},
+	{"quarantine", "destination", "TEXT NOT NULL DEFAULT ''"},
+}
+
+// lateSchema needs the added columns. Deliveries are read one lane at a
+// time, so the old index over all due rows is no longer used.
+const lateSchema = `
+CREATE INDEX IF NOT EXISTS outbox_lane_idx ON outbox(destination, url, next_attempt_at, created_at);
+DROP INDEX IF EXISTS outbox_due_idx;
+`
+
+// migrate creates missing tables, columns and indexes. Once a database is
+// up to date it writes nothing.
+func migrate(db *sql.DB) error {
+	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+	if missing, err := missingColumns(db); err != nil {
+		return err
+	} else if len(missing) > 0 {
+		if err := addColumns(db); err != nil {
+			return err
+		}
+	}
+	_, err := db.Exec(lateSchema)
+	return err
+}
+
+// addColumns looks again inside a write transaction, since another process
+// (the server, or a gate quarantine command) may be migrating the same file.
+func addColumns(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	missing, err := missingColumns(tx)
+	if err != nil {
+		return err
+	}
+	for _, ddl := range missing {
+		if _, err := tx.Exec(ddl); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// missingColumns returns the statements that add the columns db lacks.
+func missingColumns(db interface {
+	QueryRow(string, ...any) *sql.Row
+}) ([]string, error) {
+	var out []string
+	for _, c := range addedColumns {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			out = append(out, `ALTER TABLE `+c.table+` ADD COLUMN `+c.column+` `+c.def)
+		}
+	}
+	return out, nil
+}
 
 // Open opens or creates the database at path. Use ":memory:" in tests.
 func Open(path string) (*Store, error) {
@@ -79,7 +149,7 @@ func Open(path string) (*Store, error) {
 	if path == ":memory:" {
 		db.SetMaxOpenConns(1)
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: initialise %s: %w", path, err)
 	}
@@ -123,7 +193,8 @@ type Commit struct {
 	Action      string // deliver, drop or quarantine
 	EnvelopeID  string
 	EventType   string
-	URL         string // delivery URL
+	Destination string // named destination, or "" for the source's default
+	URL         string // delivery URL; empty for a named destination, whose URL is in the config
 	Envelope    []byte
 	Reason      string // quarantine reason
 	Original    []byte // raw body, kept only when retain_original is on
@@ -160,13 +231,13 @@ func (s *Store) Commit(ctx context.Context, c Commit) error {
 	switch c.Action {
 	case "deliver":
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO outbox(envelope_id, source_id, url, envelope, next_attempt_at, created_at) VALUES(?, ?, ?, ?, ?, ?)`,
-			c.EnvelopeID, c.Source, c.URL, c.Envelope, now, now)
+			`INSERT INTO outbox(envelope_id, source_id, destination, url, envelope, next_attempt_at, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			c.EnvelopeID, c.Source, c.Destination, c.URL, c.Envelope, now, now)
 	case "quarantine":
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, original, created_at, updated_at)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.EnvelopeID, c.Source, c.EventType, c.URL, c.Reason, c.Envelope, c.Original, now, now)
+			`INSERT INTO quarantine(envelope_id, source_id, event_type, destination, url, reason, envelope, original, created_at, updated_at)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.EnvelopeID, c.Source, c.EventType, c.Destination, c.URL, c.Reason, c.Envelope, c.Original, now, now)
 	case "drop":
 	default:
 		return fmt.Errorf("store: unknown action %q", c.Action)
@@ -190,43 +261,67 @@ func (s *Store) PruneSeen(ctx context.Context, before time.Time) (int64, error) 
 type OutboxItem struct {
 	EnvelopeID string
 	SourceID   string
-	URL        string
-	Envelope   []byte
-	Attempts   int
-	LastError  string
+	Lane
+	Envelope  []byte
+	Attempts  int
+	LastError string
 }
 
-// Due returns up to limit outbox items whose next attempt is due at now.
-func (s *Store) Due(ctx context.Context, now time.Time, limit int) ([]OutboxItem, error) {
+// Lane identifies the envelopes that wait for each other: all of those for
+// one named destination, or for one URL when no destination is named.
+type Lane struct {
+	Destination string // name in the config, or ""
+	URL         string // set only when Destination is ""
+}
+
+// LaneDue is a lane with envelopes waiting, and when the first one is due.
+type LaneDue struct {
+	Lane
+	Next time.Time
+}
+
+// Lanes returns every lane with envelopes waiting. It makes one index
+// lookup per lane, so a long queue does not make it slower.
+func (s *Store) Lanes(ctx context.Context) ([]LaneDue, error) {
+	var out []LaneDue
+	var l LaneDue
+	for op := ">="; ; op = ">" {
+		var next int64
+		err := s.db.QueryRowContext(ctx,
+			`SELECT destination, url, next_attempt_at FROM outbox WHERE (destination, url) `+op+` (?, ?)
+			 ORDER BY destination, url, next_attempt_at LIMIT 1`,
+			l.Destination, l.URL).Scan(&l.Destination, &l.URL, &next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		l.Next = time.UnixMilli(next)
+		out = append(out, l)
+	}
+}
+
+// Due returns up to limit of a lane's items whose next attempt is due at
+// now, in delivery order.
+func (s *Store) Due(ctx context.Context, lane Lane, now time.Time, limit int) ([]OutboxItem, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT envelope_id, source_id, url, envelope, attempts, last_error FROM outbox
-		 WHERE next_attempt_at <= ? ORDER BY next_attempt_at, created_at LIMIT ?`,
-		now.UnixMilli(), limit)
+		`SELECT envelope_id, source_id, envelope, attempts, last_error FROM outbox
+		 WHERE destination = ? AND url = ? AND next_attempt_at <= ? ORDER BY next_attempt_at, created_at, rowid LIMIT ?`,
+		lane.Destination, lane.URL, now.UnixMilli(), limit)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var out []OutboxItem
 	for rows.Next() {
-		var it OutboxItem
-		if err := rows.Scan(&it.EnvelopeID, &it.SourceID, &it.URL, &it.Envelope, &it.Attempts, &it.LastError); err != nil {
+		it := OutboxItem{Lane: lane}
+		if err := rows.Scan(&it.EnvelopeID, &it.SourceID, &it.Envelope, &it.Attempts, &it.LastError); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
 	}
 	return out, rows.Err()
-}
-
-// NextDue returns when the earliest outbox item is due, or false if empty.
-func (s *Store) NextDue(ctx context.Context) (time.Time, bool, error) {
-	var ms sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MIN(next_attempt_at) FROM outbox`).Scan(&ms); err != nil {
-		return time.Time{}, false, err
-	}
-	if !ms.Valid {
-		return time.Time{}, false, nil
-	}
-	return time.UnixMilli(ms.Int64), true, nil
 }
 
 // Delivered removes a delivered envelope from the outbox.
@@ -249,8 +344,10 @@ func (s *Store) FailToQuarantine(ctx context.Context, id, eventType, reason stri
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var source, url string
-	if err := tx.QueryRowContext(ctx, `SELECT source_id, url FROM outbox WHERE envelope_id = ?`, id).Scan(&source, &url); err != nil {
+	var source string
+	var lane Lane
+	if err := tx.QueryRowContext(ctx, `SELECT source_id, destination, url FROM outbox WHERE envelope_id = ?`, id).
+		Scan(&source, &lane.Destination, &lane.URL); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -260,11 +357,11 @@ func (s *Store) FailToQuarantine(ctx context.Context, id, eventType, reason stri
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO quarantine(envelope_id, source_id, event_type, url, reason, envelope, created_at, updated_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO quarantine(envelope_id, source_id, event_type, destination, url, reason, envelope, created_at, updated_at)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(envelope_id) DO UPDATE SET
-		   status = 'held', reason = excluded.reason, envelope = excluded.envelope, updated_at = excluded.updated_at`,
-		id, source, eventType, url, reason, env, at.UnixMilli(), at.UnixMilli()); err != nil {
+		   status = 'held', destination = excluded.destination, url = excluded.url, reason = excluded.reason, envelope = excluded.envelope, updated_at = excluded.updated_at`,
+		id, source, eventType, lane.Destination, lane.URL, reason, env, at.UnixMilli(), at.UnixMilli()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -286,9 +383,12 @@ type Quarantined struct {
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
-	URL        string    `json:"-"`
-	Envelope   []byte    `json:"-"`
-	Original   []byte    `json:"-"`
+	// Destination is where a release sends it: a named destination, or ""
+	// for the source's default, whose address is then in URL.
+	Destination string `json:"destination,omitempty"`
+	URL         string `json:"-"`
+	Envelope    []byte `json:"-"`
+	Original    []byte `json:"-"`
 }
 
 // Quarantine statuses.
@@ -351,9 +451,9 @@ func (s *Store) GetQuarantine(ctx context.Context, id string) (*Quarantined, err
 	var r Quarantined
 	var c, u int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT envelope_id, source_id, event_type, reason, status, created_at, updated_at, url, envelope, original
+		`SELECT envelope_id, source_id, event_type, reason, status, created_at, updated_at, destination, url, envelope, original
 		 FROM quarantine WHERE envelope_id = ?`, id).
-		Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Reason, &r.Status, &c, &u, &r.URL, &r.Envelope, &r.Original)
+		Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Reason, &r.Status, &c, &u, &r.Destination, &r.URL, &r.Envelope, &r.Original)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -367,16 +467,16 @@ func (s *Store) GetQuarantine(ctx context.Context, id string) (*Quarantined, err
 // ErrNotHeld means the event was already released or dropped.
 var ErrNotHeld = errors.New("store: event is not held")
 
-// Release queues a held event for delivery with the given (updated)
+// Release queues a held event for delivery to lane with the given (updated)
 // envelope and marks it released.
-func (s *Store) Release(ctx context.Context, id string, env []byte, at time.Time) error {
+func (s *Store) Release(ctx context.Context, id string, lane Lane, env []byte, at time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var status, source, url string
-	err = tx.QueryRowContext(ctx, `SELECT status, source_id, url FROM quarantine WHERE envelope_id = ?`, id).Scan(&status, &source, &url)
+	var status, source string
+	err = tx.QueryRowContext(ctx, `SELECT status, source_id FROM quarantine WHERE envelope_id = ?`, id).Scan(&status, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -387,14 +487,14 @@ func (s *Store) Release(ctx context.Context, id string, env []byte, at time.Time
 		return ErrNotHeld
 	}
 	ms := at.UnixMilli()
-	if _, err := tx.ExecContext(ctx, `UPDATE quarantine SET status = ?, updated_at = ?, envelope = ? WHERE envelope_id = ?`,
-		StatusReleased, ms, env, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE quarantine SET status = ?, updated_at = ?, envelope = ?, destination = ?, url = ? WHERE envelope_id = ?`,
+		StatusReleased, ms, env, lane.Destination, lane.URL, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO outbox(envelope_id, source_id, url, envelope, next_attempt_at, created_at) VALUES(?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(envelope_id) DO UPDATE SET envelope = excluded.envelope, attempts = 0, next_attempt_at = excluded.next_attempt_at`,
-		id, source, url, env, ms, ms); err != nil {
+		`INSERT INTO outbox(envelope_id, source_id, destination, url, envelope, next_attempt_at, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(envelope_id) DO UPDATE SET destination = excluded.destination, url = excluded.url, envelope = excluded.envelope, attempts = 0, next_attempt_at = excluded.next_attempt_at`,
+		id, source, lane.Destination, lane.URL, env, ms, ms); err != nil {
 		return err
 	}
 	return tx.Commit()
