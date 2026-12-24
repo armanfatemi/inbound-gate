@@ -50,7 +50,9 @@ CREATE INDEX quarantine_status_idx ON quarantine(status, created_at);`
 
 func TestOldDatabaseIsUpgraded(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", path)
+	// v0.1.0 already used WAL. Switching to it can fail as "locked" when
+	// several processes try at once, which is not what is tested here.
+	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)")
 	if err != nil {
 		t.Fatal(err)
 	}
