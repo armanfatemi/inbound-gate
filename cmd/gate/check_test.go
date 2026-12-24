@@ -102,7 +102,7 @@ func TestCheckBuiltInPolicy(t *testing.T) {
 					t.Errorf("output %s = %q, want %q", k, c.outputs[k], v)
 				}
 			}
-			if strings.Count(c.out, "\n") != 6 || !strings.Contains(c.summary, tc.rule) {
+			if strings.Count(c.out, "\n") != 7 || !strings.Contains(c.summary, tc.rule) {
 				t.Errorf("stdout %q\nsummary %q", c.out, c.summary)
 			}
 		})

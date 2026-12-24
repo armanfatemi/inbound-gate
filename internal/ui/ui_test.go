@@ -30,6 +30,7 @@ const (
 	deliverySecret = "delivery-secret-value-5678"
 	adminToken     = "admin-token-value-9012"
 	detectorToken  = "detector-token-value-3456"
+	destSecret     = "destination-secret-value-7890"
 	alertURL       = "https://hooks.alerts.example/services/alert-url-7890"
 	alertSecret    = "alert-secret-value-2468"
 	previousSecret = "previous-secret-value-7890"
@@ -48,6 +49,8 @@ deliver:
   url: http://user:pass-in-url@127.0.0.1:1/events?key=query-secret
   secret_env: OUT
   max_attempts: 1
+destinations:
+  owners: {url: "http://user:pass-in-url@127.0.0.1:2/?key=query-secret", secret_env: DEST}
 sources:
   - id: github
     kind: github
@@ -89,6 +92,7 @@ policy:
     - name: maintainers
       when: trust_at_least(min_trust, "collaborator")
       action: deliver
+      to: owners
 quarantine:
   retention: 48h
   notify:
@@ -112,7 +116,7 @@ type harness struct {
 
 func newHarness(t *testing.T, withToken, storeContent bool) *harness {
 	t.Helper()
-	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "ADMIN": adminToken, "OLD_HELPDESK_SECRET": previousSecret, "ALERT_URL": alertURL, "ALERT_SECRET": alertSecret}
+	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "DEST": destSecret, "ADMIN": adminToken, "OLD_HELPDESK_SECRET": previousSecret, "ALERT_URL": alertURL, "ALERT_SECRET": alertSecret}
 	cfg, err := config.Parse([]byte(testConfig(withToken, storeContent)), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -445,12 +449,12 @@ func TestConfigViewHasNoSecrets(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, "pass-in-url", "query-secret", "Authorization", previousSecret, "OLD_HELPDESK_SECRET", "secret_env", "hooks.alerts.example", "alert-url", alertSecret, "ALERT_URL", "ALERT_SECRET"} {
+	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, destSecret, "DEST", "pass-in-url", "query-secret", "Authorization", previousSecret, "OLD_HELPDESK_SECRET", "secret_env", "hooks.alerts.example", "alert-url", alertSecret, "ALERT_URL", "ALERT_SECRET"} {
 		if strings.Contains(body, secret) {
 			t.Errorf("config view contains %q", secret)
 		}
 	}
-	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`, `"retention":"48h"`, `"name":"pager","format":"json"`} {
+	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"to":"owners"`, `"name":"owners"`, `http://127.0.0.1:2/`, `"own_secret":true`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`, `"retention":"48h"`, `"name":"pager","format":"json"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("config view missing %s", want)
 		}

@@ -10,6 +10,7 @@ environment variable (`*_env`) or a file (`*_file`) that holds them.
 server:   { ... }    # listeners and request limits
 storage:  { ... }    # SQLite file for dedupe, delivery queue and quarantine
 deliver:  { ... }    # where envelopes go, and how they are signed
+destinations: { ... } # optional: more agents, chosen by policy rules
 audit:    { ... }    # decision log
 sanitize: { ... }    # cleaning defaults for every source
 sources:  [ ... ]    # one entry per webhook sender
@@ -46,7 +47,81 @@ Durations use Go syntax: `500ms`, `10s`, `5m`, `72h`.
 | `secret_env` / `secret_file` | required | Delivery secret, shared with the agent, for `X-Gate-Signature`. |
 | `previous_secret_env` | none | During rotation the gate signs with both secrets. |
 | `timeout` | `10s` | Per attempt. |
+| `concurrency` | `1` | How many envelopes each destination is sent at once, 1 to 64. With 1, an agent handles one envelope at a time and they arrive in order. Above 1 the gate sends groups of up to this many, **and order is no longer kept**. |
 | `max_attempts` | `8` | Then the envelope moves to quarantine. Retries back off from 1 s, doubling, up to 5 min. A 4xx other than 408, 425 and 429 goes to quarantine at once. |
+
+Each agent has its own queue, so a slow or dead one delays only its own
+events. An agent is a named destination (below) or, without a name, a URL:
+sources that share a `deliver.url` share a queue. Within a queue, events go
+out in the order they arrived; one waiting for a retry does not hold up the
+ones behind it.
+
+An agent that answers 429 or 503 with `Retry-After` (seconds or an HTTP
+date) sets the wait before the next attempt at that event, if it is longer
+than the gate's own back-off. The gate waits at most 1 hour, and the attempt
+still counts toward `max_attempts`.
+
+Redirects are not followed: an envelope goes to the configured URL or
+nowhere. A 3xx answer counts as a failed attempt, so configure the final URL.
+
+## destinations
+
+Optional. Named agents that a policy rule can pick with `to`:
+
+```yaml
+deliver:
+  url: http://restricted-agent:3000/events    # the default: your least privileged agent
+  secret_env: GATE_DELIVERY_SECRET
+destinations:
+  maintainer:
+    url: http://maintainer-agent:3000/events
+    secret_env: MAINTAINER_AGENT_SECRET       # its own secret
+policy:
+  rules:
+    - name: maintainers
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+      to: maintainer
+    - name: outside-issues
+      when: event.type == "issues.opened"
+      action: deliver                         # no "to": the default
+```
+
+| Key | Default | |
+|---|---|---|
+| `url` | required | The agent endpoint. |
+| `secret_env` / `secret_file` | the `deliver` secret | This agent's delivery secret. Give each agent its own: whoever holds a secret can forge envelopes for every agent that accepts it. `gate validate` says when two destinations share one, and the gate warns at start-up. |
+| `previous_secret_env` | none | As in `deliver`, for rotating this destination's own secret. |
+| `timeout` | `deliver.timeout` | Per attempt. |
+
+Names use lowercase letters, digits, `-` and `_`. `default` is taken: it
+stands for the `deliver` block and any source's `deliver.url`. `max_attempts`
+and `concurrency` come from `deliver`.
+
+**The default matters.** An event that a rule held has no destination yet.
+Releasing it sends it to its source's default, whoever wrote it, unless you
+pick another: `gate quarantine release <id> --to NAME`. So let the default be
+the least privileged agent. The web UI and the admin API have no such choice;
+use the command for that.
+
+Two kinds of held event do remember a destination and go back to it on
+release: one whose delivery failed there, and one the policy would have
+delivered there if a detector had not failed. `gate quarantine list` and
+`show` say where a release goes; `--to default` picks the default instead.
+
+**Changing destinations.** Events remember a destination's name. Its URL and
+secret are read from the config in use when the event is sent, so a new URL or
+a rotated secret applies to queued and held events too. If a config change
+takes away the place an event is bound for, the gate does not guess:
+
+| Change | Queued events | Held events |
+|---|---|---|
+| A named destination is removed or renamed | Move to quarantine: `destination "x" is no longer in the config` | A release is refused until you put the name back or use `--to` |
+| `deliver.url` or a source's `deliver.url` changes | Move to quarantine: `its source's delivery address was changed or removed...` | A release goes to the new address |
+| A source is removed | Delivered if they are for `deliver.url`, otherwise quarantine | A release is refused unless they are for `deliver.url`; use `--to` |
+
+So let the queue drain before you move the default agent (`gate_outbox_depth`
+is 0), or release the events afterwards.
 
 ## audit
 
@@ -437,6 +512,7 @@ policy:
     - name: outside-issues
       when: event.type == "issues.opened"
       action: deliver
+      to: triage               # optional: a name from destinations
       redact: ["issue.body"]   # deliver with these fields' text removed; * and [*] allowed
 ```
 
@@ -533,7 +609,8 @@ after about two seconds; later ones are collected and sent together once per
 count and the first few events (50 in `json`, 10 in `slack`).
 
 Alerts carry metadata only: envelope id, source, event type, rule, reason,
-lowest trust and time. A `json` alert looks like this
+lowest trust and time, and for `delivery_failed` the `destination` (a name from
+`destinations`, or `default`). A `json` alert looks like this
 (only one of its 50 events shown):
 
 ```json
@@ -582,12 +659,15 @@ gate quarantine show env_01M9F00JWY4374Q1VQ7ZJQ7FBW
 gate quarantine drop --rule hidden-content --older-than 72h         # shows what it would do
 gate quarantine drop --rule hidden-content --older-than 72h --yes   # does it
 gate quarantine release env_01M9... env_01M9...                     # ids act at once
+gate quarantine release --rule outside-issues --to triage --yes     # to another destination
 ```
 
 The filters are `--source`, `--type`, `--rule`, `--older-than` and
 `--newer-than`; an event must match all that are given. `release` and `drop`
 with filters only preview until you add `--yes`; `--all` selects every held
-event. Releases are queued oldest first. An event that went to quarantine
+event. Releases are queued oldest first. Each goes to
+the destination in the list, or all go to the one given with `--to`: a name
+from [destinations](#destinations), or `default`. An event that went to quarantine
 because its delivery failed has the rule that delivered it, so after an agent
 outage `--rule <your deliver rule>` finds those without touching the ones
 another rule held.

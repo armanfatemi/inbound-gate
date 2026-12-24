@@ -8,11 +8,14 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -21,9 +24,12 @@ import (
 
 // Config is the whole gate configuration.
 type Config struct {
-	Server     Server     `yaml:"server"`
-	Storage    Storage    `yaml:"storage"`
-	Deliver    Deliver    `yaml:"deliver"`
+	Server  Server  `yaml:"server"`
+	Storage Storage `yaml:"storage"`
+	Deliver Deliver `yaml:"deliver"`
+	// Destinations are agents a policy rule can choose with "to".
+	Destinations map[string]*Destination `yaml:"destinations"`
+
 	Audit      Audit      `yaml:"audit"`
 	Sanitize   Sanitize   `yaml:"-"`
 	Sources    []Source   `yaml:"sources"`
@@ -64,9 +70,68 @@ type Deliver struct {
 	PreviousSecretEnv string   `yaml:"previous_secret_env"`
 	Timeout           Duration `yaml:"timeout"`
 	MaxAttempts       int      `yaml:"max_attempts"`
+	// Concurrency is how many envelopes one destination may be sent at once.
+	Concurrency int `yaml:"concurrency"`
 
 	// Keys are the resolved signing secrets, current first.
 	Keys [][]byte `yaml:"-"`
+}
+
+// Destination is a named agent endpoint.
+type Destination struct {
+	URL               string   `yaml:"url"`
+	SecretEnv         string   `yaml:"secret_env"`
+	SecretFile        string   `yaml:"secret_file"`
+	PreviousSecretEnv string   `yaml:"previous_secret_env"`
+	Timeout           Duration `yaml:"timeout"`
+
+	// Keys are the resolved signing secrets, current first: its own, or
+	// those of the deliver block when it sets none.
+	Keys [][]byte `yaml:"-"`
+}
+
+// DefaultDestination names the deliver block (and a source's deliver.url)
+// in audit records, metrics and "gate quarantine release --to". No entry in
+// destinations may use it.
+const DefaultDestination = "default"
+
+// ErrNoDestination means an event is bound for a destination that the config
+// does not have (any more).
+var ErrNoDestination = errors.New("no such destination")
+
+// DestinationNames returns the names in destinations, sorted.
+func (c *Config) DestinationNames() []string {
+	names := make([]string, 0, len(c.Destinations))
+	for name := range c.Destinations {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// DefaultURL returns the address of a source's default destination. For a
+// source that is no longer in the config it is only known if the event was
+// bound for deliver.url itself: recorded is the address stored with the event.
+func (c *Config) DefaultURL(source, recorded string) (string, bool) {
+	if src := c.SourceByID(source); src != nil {
+		return src.DeliverURL, true
+	}
+	return c.Deliver.URL, recorded != "" && recorded == c.Deliver.URL
+}
+
+// SafeURL drops credentials and the query string of a URL, which may hold
+// tokens, so it can be shown.
+func SafeURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparseable URL)"
+	}
+	u.User = nil
+	if u.RawQuery != "" {
+		u.RawQuery = "…"
+	}
+	u.Fragment = ""
+	return u.String()
 }
 
 // Audit configures the decision log.
@@ -206,6 +271,7 @@ type Rule struct {
 	Name   string   `yaml:"name"`
 	When   string   `yaml:"when"`
 	Action string   `yaml:"action"`
+	To     string   `yaml:"to"` // named destination; deliver only
 	Redact []string `yaml:"redact"`
 	Reason string   `yaml:"reason"`
 }
@@ -296,6 +362,14 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Deliver.MaxAttempts == 0 {
 		c.Deliver.MaxAttempts = 8
+	}
+	if c.Deliver.Concurrency == 0 {
+		c.Deliver.Concurrency = 1
+	}
+	for _, d := range c.Destinations {
+		if d != nil && d.Timeout == 0 {
+			d.Timeout = c.Deliver.Timeout
+		}
 	}
 	if c.Audit.Stdout == nil {
 		t := true
@@ -416,23 +490,20 @@ func (c *Config) resolve(getenv func(string) string) error {
 	} else if !strings.HasPrefix(c.Deliver.URL, "http://") && !strings.HasPrefix(c.Deliver.URL, "https://") {
 		errs.add("deliver.url must start with http:// or https://")
 	}
-	if key, err := secret(getenv, c.Deliver.SecretEnv, c.Deliver.SecretFile); err != nil {
-		errs.add("deliver: %v", err)
-	} else if key == nil {
+	if c.Deliver.SecretEnv == "" && c.Deliver.SecretFile == "" {
 		errs.add("deliver: set secret_env or secret_file; the agent needs it to verify envelopes")
-	} else {
-		c.Deliver.Keys = append(c.Deliver.Keys, key)
 	}
-	if c.Deliver.PreviousSecretEnv != "" {
-		if v := getenv(c.Deliver.PreviousSecretEnv); v != "" {
-			c.Deliver.Keys = append(c.Deliver.Keys, []byte(v))
-		} else {
-			errs.add("deliver.previous_secret_env: environment variable %s is empty or unset", c.Deliver.PreviousSecretEnv)
-		}
+	c.Deliver.Keys = signingKeys(&errs, "deliver", getenv, c.Deliver.SecretEnv, c.Deliver.SecretFile, c.Deliver.PreviousSecretEnv)
+	if c.Deliver.Timeout < 0 {
+		errs.add("deliver.timeout must be positive")
 	}
 	if c.Deliver.MaxAttempts < 1 {
 		errs.add("deliver.max_attempts must be at least 1")
 	}
+	if c.Deliver.Concurrency < 1 || c.Deliver.Concurrency > maxConcurrency {
+		errs.add("deliver.concurrency must be 1 to %d", maxConcurrency)
+	}
+	c.resolveDestinations(&errs, getenv)
 
 	// Sources.
 	if len(c.Sources) == 0 {
@@ -499,6 +570,18 @@ func (c *Config) resolve(getenv func(string) string) error {
 		if len(r.Redact) > 0 && r.Action != "deliver" {
 			errs.add("%s (%s): redact only applies to action deliver", where, r.Name)
 		}
+		if r.To != "" {
+			if r.Action != "deliver" {
+				errs.add("%s (%s): to only applies to action deliver", where, r.Name)
+			}
+			if c.Destinations[r.To] == nil {
+				known := strings.Join(c.DestinationNames(), ", ")
+				if known == "" {
+					known = "none"
+				}
+				errs.add("%s (%s): to: no destination %q (destinations: %s; leave out to for the default)", where, r.Name, r.To, known)
+			}
+		}
 	}
 
 	c.resolveQuarantine(&errs, getenv)
@@ -518,6 +601,58 @@ func (c *Config) resolve(getenv func(string) string) error {
 		return &Error{Problems: errs}
 	}
 	return nil
+}
+
+// maxConcurrency bounds how many deliveries one destination can have open.
+const maxConcurrency = 64
+
+func (c *Config) resolveDestinations(errs *errList, getenv func(string) string) {
+	for _, name := range c.DestinationNames() {
+		where := fmt.Sprintf("destination %q", name)
+		if !idPattern.MatchString(name) {
+			errs.add("%s: name must be lowercase letters, digits, - or _", where)
+		}
+		if name == DefaultDestination {
+			errs.add("%s: this name stands for the deliver block; choose another", where)
+		}
+		d := c.Destinations[name]
+		if d == nil || d.URL == "" {
+			errs.add("%s: url is required", where)
+			continue
+		}
+		if !strings.HasPrefix(d.URL, "http://") && !strings.HasPrefix(d.URL, "https://") {
+			errs.add("%s: url must start with http:// or https://", where)
+		}
+		if d.Timeout < 0 {
+			errs.add("%s: timeout must be positive", where)
+		}
+		if d.SecretEnv == "" && d.SecretFile == "" {
+			if d.PreviousSecretEnv != "" {
+				errs.add("%s: previous_secret_env needs secret_env or secret_file", where)
+			}
+			d.Keys = c.Deliver.Keys
+			continue
+		}
+		d.Keys = signingKeys(errs, where, getenv, d.SecretEnv, d.SecretFile, d.PreviousSecretEnv)
+	}
+}
+
+// signingKeys resolves a delivery secret and the one it replaces.
+func signingKeys(errs *errList, where string, getenv func(string) string, env, file, previousEnv string) [][]byte {
+	var keys [][]byte
+	if key, err := secret(getenv, env, file); err != nil {
+		errs.add("%s: %v", where, err)
+	} else if key != nil {
+		keys = append(keys, key)
+	}
+	if previousEnv != "" {
+		if v := getenv(previousEnv); v != "" {
+			keys = append(keys, []byte(v))
+		} else {
+			errs.add("%s.previous_secret_env: environment variable %s is empty or unset", where, previousEnv)
+		}
+	}
+	return keys
 }
 
 // LoopbackListen reports whether a listen address only accepts connections

@@ -388,3 +388,13 @@ func TestNoTargetsMeansNoNotifier(t *testing.T) {
 		t.Fatal("want nil")
 	}
 }
+
+func TestNeverSentIsNotCalledAnAgentFailure(t *testing.T) {
+	ev, ok := eventOf(audit.Record{Stage: audit.StageDeliveryFailed, Destination: "triage", Reason: `destination "triage" is no longer in the config`})
+	if !ok || ev.Kind != KindDeliveryFailed || ev.Destination != "triage" || !strings.Contains(ev.Reason, "not sent") || strings.Contains(ev.Reason, "agent") {
+		t.Fatalf("%+v", ev)
+	}
+	if got := slackText(batch{count: 1, counts: map[string]int{ev.Kind: 1}, events: []Event{ev}}); !strings.Contains(got, "to `triage`") {
+		t.Fatal(got)
+	}
+}

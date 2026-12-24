@@ -192,7 +192,8 @@ func (r *Recorder) Run(ctx context.Context) {
 			cancel()
 			return
 		case it := <-r.in:
-			r.batch(ctx, it)
+			// Not ctx: stopping must not cut off a write and lose its records.
+			r.batch(context.WithoutCancel(ctx), it)
 		case <-tick.C:
 			_, _ = r.Prune(ctx)
 		}

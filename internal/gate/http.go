@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/armanfatemi/inbound-gate/envelope"
 	"github.com/armanfatemi/inbound-gate/internal/audit"
+	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
 
@@ -253,6 +255,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no quarantined event with that id"})
+	case errors.Is(err, config.ErrNoDestination):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotHeld):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "event was already released or dropped, or has expired"})
 	default:
@@ -260,33 +264,70 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	}
 }
 
-// Release queues a quarantined event for delivery. by names who released
-// it, for the audit log.
+// Release queues a quarantined event for delivery to the destination it is
+// held for: the one its delivery failed at, or its source's default when a
+// rule held it. by names who released it, for the audit log.
 func (g *Gate) Release(ctx context.Context, id, by string) error {
+	_, err := g.ReleaseTo(ctx, id, by, "")
+	return err
+}
+
+// ReleaseTo is Release to another destination: a name from the config, or
+// config.DefaultDestination for the source's default. If the destination is
+// not in the config, the event stays held and the error is
+// config.ErrNoDestination. It returns the name of the destination used.
+func (g *Gate) ReleaseTo(ctx context.Context, id, by, to string) (string, error) {
 	q, err := g.store.GetQuarantine(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if q.Status != store.StatusHeld {
-		return store.ErrNotHeld
+		return "", store.ErrNotHeld
+	}
+	lane, err := g.releaseLane(q, to)
+	if err != nil {
+		return "", err
 	}
 	var env envelope.Envelope
 	if err := json.Unmarshal(q.Envelope, &env); err != nil {
-		return err
+		return "", err
 	}
 	env.Policy.Action = envelope.ActionDeliver
 	env.Policy.Released = true
 	env.Policy.Reason = "released by operator; held because: " + q.Reason
 	raw, err := json.Marshal(env)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := g.store.Release(ctx, id, raw, g.now()); err != nil {
-		return err
+	if err := g.store.Release(ctx, id, lane, raw, g.now()); err != nil {
+		return "", err
 	}
-	g.audit.Log(audit.Record{Stage: audit.StageReleased, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Reason: "released by " + by, Envelope: raw})
+	g.audit.Log(audit.Record{Stage: audit.StageReleased, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Destination: destinationName(lane), Reason: "released by " + by, Envelope: raw})
 	g.notify()
-	return nil
+	return destinationName(lane), nil
+}
+
+// releaseLane is where to send a released event.
+func (g *Gate) releaseLane(q *store.Quarantined, to string) (store.Lane, error) {
+	name := to
+	if to == "" {
+		name = q.Destination
+	}
+	if name != "" && name != config.DefaultDestination {
+		if g.cfg.Destinations[name] == nil {
+			return store.Lane{}, fmt.Errorf("%w: %q is not in destinations, so the event stays held; add it back, or use gate quarantine release --to NAME (or --to %s)",
+				config.ErrNoDestination, name, config.DefaultDestination)
+		}
+		return store.Lane{Destination: name}, nil
+	}
+	// The address in the current config, not the one stored with the event:
+	// that one may no longer be the agent's.
+	url, ok := g.cfg.DefaultURL(q.SourceID, q.URL)
+	if !ok {
+		return store.Lane{}, fmt.Errorf("%w: source %q is not in the config, so its default destination is not known; the event stays held; use gate quarantine release --to NAME",
+			config.ErrNoDestination, q.SourceID)
+	}
+	return store.Lane{URL: url}, nil
 }
 
 // Drop discards a quarantined event; the record is kept for audit.

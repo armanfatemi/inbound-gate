@@ -1,32 +1,61 @@
-// Package deliver sends queued envelopes to the agent, signed, with retries.
+// Package deliver sends queued envelopes to the agents, signed, with retries.
 //
 // Delivery reads from the durable outbox, so envelopes accepted before a
 // restart are still delivered after it. An envelope the agent rejects with a
 // permanent error, or that fails every attempt, moves to quarantine.
+//
+// Envelopes for different destinations never wait for each other: one
+// goroutine (Run) finds the destinations with work due, and each of those
+// gets a goroutine of its own that sends its envelopes in order.
 package deliver
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/armanfatemi/inbound-gate/envelope"
 	"github.com/armanfatemi/inbound-gate/internal/audit"
+	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 	"github.com/armanfatemi/inbound-gate/internal/version"
 )
 
+// Destination is a named agent endpoint.
+type Destination struct {
+	URL     string
+	Keys    [][]byte
+	Timeout time.Duration
+}
+
 // Deliverer drains the outbox.
 type Deliverer struct {
-	Store       *store.Store
-	Client      *http.Client
-	Keys        [][]byte
+	Store  *store.Store
+	Client *http.Client // its redirect policy is ignored: redirects are never followed
+	// Keys and Timeout are for envelopes with no named destination.
+	Keys    [][]byte
+	Timeout time.Duration
+	// Destinations are the named ones in the current config. Envelopes for
+	// any other name go to quarantine, never to the default.
+	Destinations map[string]Destination
+	// DefaultURL returns the current address for a source's envelopes with no
+	// named destination, given the one stored with the envelope. An envelope
+	// stored for another address goes to quarantine. Nil skips the check.
+	DefaultURL func(source, stored string) (string, bool)
+	// Concurrency is how many envelopes one destination is sent at once.
+	// With 1, the default, they arrive in order.
+	Concurrency int
 	MaxAttempts int
 	Audit       *audit.Logger
 	Metrics     *audit.Metrics
@@ -37,7 +66,24 @@ type Deliverer struct {
 	Backoff func(n int) time.Duration
 	// Poll is the longest the loop sleeps without checking the outbox.
 	Poll time.Duration
+	// Grace is how long requests in progress may run on after Run is told
+	// to stop, so an envelope the agent is just accepting is not sent again
+	// after a restart.
+	Grace time.Duration
+
+	// unrecorded holds ids the agent accepted but the database could not
+	// mark as delivered. They are marked later, not sent again.
+	unrecorded sync.Map
 }
+
+const (
+	// maxRetryAfter caps the wait an agent can ask for with Retry-After.
+	maxRetryAfter = time.Hour
+	// errorPause is how long a destination rests after a database error.
+	errorPause = time.Second
+	// recordTimeout bounds writing down the outcome of an attempt.
+	recordTimeout = 10 * time.Second
+)
 
 // DefaultBackoff is 1s, 2s, 4s ... capped at 5 minutes, with 20% jitter.
 func DefaultBackoff(n int) time.Duration {
@@ -50,8 +96,17 @@ func DefaultBackoff(n int) time.Duration {
 }
 
 func (d *Deliverer) defaults() {
-	if d.Client == nil {
-		d.Client = &http.Client{Timeout: 10 * time.Second}
+	client := http.Client{}
+	if d.Client != nil {
+		client = *d.Client
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	d.Client = &client
+	if d.Timeout == 0 {
+		d.Timeout = 10 * time.Second
+	}
+	if d.Concurrency < 1 {
+		d.Concurrency = 1
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -62,6 +117,9 @@ func (d *Deliverer) defaults() {
 	if d.Poll == 0 {
 		d.Poll = time.Second
 	}
+	if d.Grace == 0 {
+		d.Grace = 5 * time.Second
+	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -70,130 +128,318 @@ func (d *Deliverer) defaults() {
 	}
 }
 
-// Run delivers until ctx is cancelled.
+// Run delivers until ctx is cancelled, then gives requests in progress
+// Grace to finish and returns.
+//
+// It alone looks for work, so the number of database queries does not grow
+// with the queue, and there is at most one worker per destination.
 func (d *Deliverer) Run(ctx context.Context) {
 	d.defaults()
+	sendCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
+	defer abort()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(d.Grace, abort) })
+	defer stop()
+
+	type result struct {
+		lane store.Lane
+		err  error
+	}
+	done := make(chan result)
+	running := map[store.Lane]bool{}
+	paused := map[store.Lane]time.Time{} // after a database error
+	finish := func(r result) {
+		delete(running, r.lane)
+		delete(paused, r.lane)
+		if r.err != nil {
+			d.Log.Error("delivery", "destination", laneName(r.lane), "error", r.err)
+			paused[r.lane] = d.Now().Add(errorPause)
+		}
+	}
+	var measured time.Time
 	for {
-		n, err := d.RunOnce(ctx)
+		wait := d.Poll
+		lanes, err := d.Store.Lanes(ctx)
 		if err != nil && ctx.Err() == nil {
 			d.Log.Error("delivery loop", "error", err)
 		}
-		if ctx.Err() != nil {
-			return
-		}
-		if n > 0 {
-			continue // there may be more due
-		}
-		wait := d.Poll
-		if next, ok, err := d.Store.NextDue(ctx); err == nil && ok {
-			if until := next.Sub(d.Now()); until < wait {
-				wait = max(until, 0)
+		if ctx.Err() == nil {
+			now := d.Now()
+			if now.Sub(measured) >= time.Second { // counting reads the whole queue
+				d.measure(ctx)
+				measured = now
+			}
+			for _, l := range lanes {
+				if running[l.Lane] {
+					continue
+				}
+				start := l.Next
+				if p := paused[l.Lane]; p.After(start) {
+					start = p
+				}
+				if until := start.Sub(now); until > 0 {
+					wait = min(wait, until)
+					continue
+				}
+				running[l.Lane] = true
+				go func() { done <- result{l.Lane, d.drain(ctx, sendCtx, l.Lane)} }()
 			}
 		}
 		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
+			for len(running) > 0 {
+				finish(<-done)
+			}
 			return
+		case r := <-done:
+			finish(r)
 		case <-d.Wake:
-			t.Stop()
 		case <-t.C:
 		}
+		t.Stop()
 	}
 }
 
-// RunOnce attempts every due envelope once and returns how many it tried.
-func (d *Deliverer) RunOnce(ctx context.Context) (int, error) {
-	d.defaults()
-	due, err := d.Store.Due(ctx, d.Now(), 50)
+// drain sends a lane's due envelopes until there are none, ctx is cancelled
+// or the database fails.
+func (d *Deliverer) drain(ctx, sendCtx context.Context, lane store.Lane) error {
+	for ctx.Err() == nil {
+		n, err := d.sendDue(ctx, sendCtx, lane, d.Concurrency)
+		if errors.Is(err, context.Canceled) {
+			return nil // stopping
+		}
+		if err != nil || n == 0 {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendDue attempts up to limit of a lane's due envelopes, at most
+// Concurrency at a time, and returns how many it tried.
+func (d *Deliverer) sendDue(ctx, sendCtx context.Context, lane store.Lane, limit int) (int, error) {
+	due, err := d.Store.Due(ctx, lane, d.Now(), limit)
 	if err != nil {
 		return 0, err
 	}
-	if d.Metrics != nil {
-		if n, err := d.Store.OutboxDepth(ctx); err == nil {
-			d.Metrics.Outbox.Set(float64(n))
+	errs := make([]error, len(due))
+	slots := make(chan struct{}, d.Concurrency)
+	var wg sync.WaitGroup
+	for i, it := range due {
+		slots <- struct{}{}
+		if err := ctx.Err(); err != nil {
+			errs[i] = err
+			break
 		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			errs[i] = d.attempt(sendCtx, it)
+		}()
 	}
-	for _, it := range due {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		d.attempt(ctx, it)
-	}
-	return len(due), nil
+	wg.Wait()
+	return len(due), errors.Join(errs...)
 }
 
-func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) {
-	attempt := it.Attempts + 1
-	status, err := d.post(ctx, it)
-	rec := audit.Record{Source: it.SourceID, EnvelopeID: it.EnvelopeID, Attempt: attempt, HTTPStatus: status}
-
-	if err == nil {
-		if derr := d.Store.Delivered(ctx, it.EnvelopeID); derr != nil {
-			d.Log.Error("mark delivered", "envelope_id", it.EnvelopeID, "error", derr)
+// RunOnce attempts every due envelope once, one destination after another,
+// and returns how many it tried. Tests use it to step through deliveries.
+func (d *Deliverer) RunOnce(ctx context.Context) (int, error) {
+	d.defaults()
+	lanes, err := d.Store.Lanes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	d.measure(ctx)
+	total := 0
+	for _, l := range lanes {
+		n, err := d.sendDue(ctx, ctx, l.Lane, 50)
+		if err != nil {
+			return 0, err
 		}
-		rec.Stage = audit.StageDelivered
-		d.Audit.Log(rec)
-		d.count("delivered")
+		total += n
+	}
+	return total, nil
+}
+
+func (d *Deliverer) measure(ctx context.Context) {
+	if d.Metrics == nil {
 		return
+	}
+	if n, err := d.Store.OutboxDepth(ctx); err == nil {
+		d.Metrics.Outbox.Set(float64(n))
+	}
+}
+
+// laneName is what logs, audit records and metrics call a lane.
+func laneName(l store.Lane) string {
+	if l.Destination == "" {
+		return config.DefaultDestination
+	}
+	return l.Destination
+}
+
+// target is where a lane's envelopes go and how they are signed, according
+// to the current config. A name the config no longer has gives false: there
+// is no safe guess about where to send it or which secret to use.
+func (d *Deliverer) target(l store.Lane) (Destination, bool) {
+	if l.Destination == "" {
+		return Destination{URL: l.URL, Keys: d.Keys, Timeout: d.Timeout}, true
+	}
+	t, ok := d.Destinations[l.Destination]
+	return t, ok
+}
+
+// attempt sends one envelope and records the outcome. It returns an error
+// only if the database could not record it.
+func (d *Deliverer) attempt(ctx context.Context, it store.OutboxItem) error {
+	attempt := it.Attempts + 1
+	rec := audit.Record{Source: it.SourceID, EnvelopeID: it.EnvelopeID, Destination: laneName(it.Lane)}
+
+	to, ok := d.target(it.Lane)
+	why := fmt.Sprintf("destination %q is no longer in the config", it.Destination)
+	if ok && it.Destination == "" && d.DefaultURL != nil {
+		var url string
+		url, ok = d.DefaultURL(it.SourceID, it.URL)
+		ok = ok && url == it.URL
+		why = "its source's delivery address was changed or removed in the config while it was queued"
+	}
+	if !ok {
+		return d.quarantine(context.WithoutCancel(ctx), it, rec, it.Attempts, why)
+	}
+	rec.Attempt = attempt
+
+	if _, sent := d.unrecorded.Load(it.EnvelopeID); sent {
+		return d.markDelivered(context.WithoutCancel(ctx), it)
+	}
+	status, retryAfter, err := d.post(ctx, it, to)
+	rec.HTTPStatus = status
+	// Once the agent has answered, write that down even if the gate is
+	// stopping.
+	recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if err == nil {
+		rec.Stage = audit.StageDelivered
+		merr := d.markDelivered(recCtx, it)
+		d.Audit.Log(rec)
+		d.count(it.Lane, "delivered")
+		return merr
+	}
+	if ctx.Err() != nil {
+		return nil // cut off by shutdown: still queued, does not count as an attempt
 	}
 
 	reason := err.Error()
-	if permanent(status) || attempt >= d.MaxAttempts {
-		why := "delivery_failed: " + reason
-		if permanent(status) {
-			why = "agent rejected envelope: " + reason
-		}
-		env, info := quarantinedEnvelope(it.Envelope, why)
-		if qerr := d.Store.FailToQuarantine(ctx, it.EnvelopeID, info.eventType, why, env, d.Now()); qerr != nil {
-			d.Log.Error("move to quarantine", "envelope_id", it.EnvelopeID, "error", qerr)
-			// Never leave it due now: that would spin. Try again later.
-			if rerr := d.Store.Retry(ctx, it.EnvelopeID, attempt, d.Now().Add(d.Backoff(attempt)), reason); rerr != nil {
-				d.Log.Error("schedule retry", "envelope_id", it.EnvelopeID, "error", rerr)
-			}
-			return
-		}
-		rec.Stage, rec.Reason, rec.Action, rec.Envelope = audit.StageDeliveryFailed, why, string(envelope.ActionQuarantine), env
-		rec.EventType, rec.Rule, rec.MinTrust = info.eventType, info.rule, info.minTrust
-		d.Audit.Log(rec)
-		d.count("failed")
-		return
+	if permanent(status) {
+		return d.quarantine(recCtx, it, rec, attempt, "agent rejected envelope: "+reason)
 	}
-
-	next := d.Now().Add(d.Backoff(attempt))
-	if rerr := d.Store.Retry(ctx, it.EnvelopeID, attempt, next, reason); rerr != nil {
-		d.Log.Error("schedule retry", "envelope_id", it.EnvelopeID, "error", rerr)
+	if attempt >= d.MaxAttempts {
+		return d.quarantine(recCtx, it, rec, attempt, "delivery_failed: "+reason)
 	}
+	wait := max(d.Backoff(attempt), retryAfter)
+	rerr := d.Store.Retry(recCtx, it.EnvelopeID, attempt, d.Now().Add(wait), reason)
 	rec.Stage, rec.Reason = audit.StageDeliveryRetry, reason
 	d.Audit.Log(rec)
-	d.count("retry")
-}
-
-func (d *Deliverer) count(result string) {
-	if d.Metrics != nil {
-		d.Metrics.Delivery.WithLabelValues(result).Inc()
+	d.count(it.Lane, "retry")
+	if rerr != nil {
+		return fmt.Errorf("schedule retry of %s: %w", it.EnvelopeID, rerr)
 	}
+	return nil
 }
 
-func (d *Deliverer) post(ctx context.Context, it store.OutboxItem) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, it.URL, bytes.NewReader(it.Envelope))
+func (d *Deliverer) markDelivered(ctx context.Context, it store.OutboxItem) error {
+	if err := d.Store.Delivered(ctx, it.EnvelopeID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		d.unrecorded.Store(it.EnvelopeID, true)
+		return fmt.Errorf("mark %s delivered: %w", it.EnvelopeID, err)
+	}
+	d.unrecorded.Delete(it.EnvelopeID)
+	return nil
+}
+
+// quarantine gives up on an envelope and holds it for an operator.
+func (d *Deliverer) quarantine(ctx context.Context, it store.OutboxItem, rec audit.Record, attempts int, why string) error {
+	env, info := quarantinedEnvelope(it.Envelope, why)
+	if err := d.Store.FailToQuarantine(ctx, it.EnvelopeID, info.eventType, why, env, d.Now()); err != nil {
+		// Never leave it due now: that would spin. Try again later.
+		rerr := d.Store.Retry(ctx, it.EnvelopeID, attempts, d.Now().Add(d.Backoff(max(attempts, 1))), why)
+		return fmt.Errorf("move %s to quarantine: %w", it.EnvelopeID, errors.Join(err, rerr))
+	}
+	rec.Stage, rec.Reason, rec.Action, rec.Envelope = audit.StageDeliveryFailed, why, string(envelope.ActionQuarantine), env
+	rec.EventType, rec.Rule, rec.MinTrust = info.eventType, info.rule, info.minTrust
+	d.Audit.Log(rec)
+	d.count(it.Lane, "failed")
+	return nil
+}
+
+func (d *Deliverer) count(l store.Lane, result string) {
+	if d.Metrics == nil {
+		return
+	}
+	d.Metrics.Delivery.WithLabelValues(result).Inc()
+	name := laneName(l)
+	if _, ok := d.target(l); !ok {
+		name = "unknown" // only configured names become label values
+	}
+	d.Metrics.ByDest.WithLabelValues(name, result).Inc()
+}
+
+// post sends one envelope. The second result is the wait the agent asked
+// for with Retry-After, or 0.
+func (d *Deliverer) post(ctx context.Context, it store.OutboxItem, to Destination) (int, time.Duration, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, to.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, to.URL, bytes.NewReader(it.Envelope))
 	if err != nil {
-		return 0, err
+		return 0, 0, withoutURL(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "inbound-gate/"+version.Version)
 	req.Header.Set(envelope.EnvelopeIDHeader, it.EnvelopeID)
-	req.Header.Set(envelope.SignatureHeader, envelope.Sign(it.Envelope, d.Now(), d.Keys...))
+	req.Header.Set(envelope.SignatureHeader, envelope.Sign(it.Envelope, d.Now(), to.Keys...))
 	resp, err := d.Client.Do(req)
 	if err != nil {
-		return 0, err
+		if errors.Is(err, context.DeadlineExceeded) {
+			return 0, 0, fmt.Errorf("no answer within %s", to.Timeout)
+		}
+		return 0, 0, withoutURL(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
-		return resp.StatusCode, nil
+	switch s := resp.StatusCode; {
+	case s >= 200 && s <= 299:
+		return s, 0, nil
+	case s >= 300 && s <= 399:
+		return s, 0, fmt.Errorf("HTTP %d: redirects are not followed; configure the final URL", s)
+	case s == http.StatusTooManyRequests || s == http.StatusServiceUnavailable:
+		return s, parseRetryAfter(resp.Header.Get("Retry-After"), d.Now()), fmt.Errorf("HTTP %d", s)
+	default:
+		return s, 0, fmt.Errorf("HTTP %d", s)
 	}
-	return resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
+}
+
+// withoutURL drops the URL that net/http puts in its errors: it may hold
+// credentials, and the reason ends up in logs and the UI.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// parseRetryAfter reads a Retry-After header, in seconds or as an HTTP
+// date, and caps it at maxRetryAfter. It returns 0 if there is none, or it
+// makes no sense.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if n, err := strconv.ParseUint(v, 10, 32); err == nil || errors.Is(err, strconv.ErrRange) {
+		return time.Duration(min(n, uint64(maxRetryAfter/time.Second))) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return min(max(t.Sub(now), 0), maxRetryAfter)
+	}
+	return 0
 }
 
 // permanent reports statuses that retrying will not fix. 408, 425 and 429
