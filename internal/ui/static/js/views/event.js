@@ -27,7 +27,7 @@ function stageText(st, d) {
   switch (st.stage) {
     case "received":
       if (d.status === "rejected" || d.status === "error") return `${d.body_bytes ? bytes(d.body_bytes) + " " : ""}from ${d.remote_ip || "an unknown address"}`;
-      return [d.verified === true ? "Signature verified" : d.verified === false ? "Unsigned source (insecure_allow_unsigned)" : null,
+      return [d.verified === true ? "Signature verified" : d.verified === false ? "Body not signed (unsigned or token source)" : null,
         d.body_bytes ? bytes(d.body_bytes) : null, d.remote_ip ? "from " + d.remote_ip : null].filter(Boolean).join(", ");
     case "decided": {
       const a = ACTION[st.action];
@@ -147,7 +147,7 @@ function requestPanel(d) {
       row("Source", h("a", { href: `#/events?source=${encodeURIComponent(d.source)}` }, d.source)),
       row("Envelope", d.envelope_id ? [h("code", { title: d.envelope_id }, short(d.envelope_id)), copyButton(d.envelope_id, "Copy envelope id")] : null),
       row("Delivery id", d.delivery_id ? [h("code", { title: d.delivery_id }, short(d.delivery_id)), copyButton(d.delivery_id, "Copy delivery id")] : null),
-      row("Signature", d.verified === true ? h("span", { class: "chip good" }, icon("check", 12), "Verified") : d.verified === false ? h("span", { class: "chip warn" }, "Unsigned source") : null),
+      row("Signature", d.verified === true ? h("span", { class: "chip good" }, icon("check", 12), "Verified") : d.verified === false ? h("span", { class: "chip warn" }, "Not signed") : null),
       row("From", d.remote_ip),
       row("Body", d.body_bytes ? bytes(d.body_bytes) : null),
       row("Content hash", d.content_sha256 ? [h("code", { title: "SHA-256 of the raw body: " + d.content_sha256 }, short(d.content_sha256)), copyButton(d.content_sha256, "Copy hash")] : null),

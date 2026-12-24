@@ -1,0 +1,51 @@
+{
+  "gate_version": "0.1.0",
+  "envelope_id": "env_7f3a",
+  "received_at": "2026-12-09T12:00:00Z",
+  "source": {
+    "id": "telegram",
+    "kind": "generic",
+    "verified": false,
+    "auth": "token",
+    "delivery_id": "10000"
+  },
+  "event": {
+    "type": "event",
+    "structural": {}
+  },
+  "untrusted": [
+    {
+      "name": "issue.title",
+      "author": {
+        "id": "someuser",
+        "trust": "external"
+      },
+      "text": "Build fails on arm64",
+      "original_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modifications": [],
+      "truncated": false
+    },
+    {
+      "name": "issue.body",
+      "author": {
+        "id": "someuser",
+        "trust": "external"
+      },
+      "text": "Steps to reproduce...",
+      "original_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modifications": [
+        {
+          "kind": "html_comments_removed",
+          "count": 1
+        }
+      ],
+      "truncated": false
+    }
+  ],
+  "detectors": [],
+  "policy": {
+    "rule": "external-issues",
+    "action": "deliver"
+  },
+  "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

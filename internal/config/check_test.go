@@ -97,3 +97,15 @@ func TestLoadCheck(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A gate in the middle of a secret rotation shares its config with
+// gate check, which needs neither secret.
+func TestParseCheckDuringRotation(t *testing.T) {
+	c, err := ParseCheck([]byte("sources:\n  - {id: main, kind: github, secret_env: NEW, previous_secret_env: OLD}\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Sources[0].Secrets) != 0 {
+		t.Fatal("gate check must not read secrets")
+	}
+}
