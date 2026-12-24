@@ -279,12 +279,12 @@ signed:
 | `event.type` | |
 |---|---|
 | `issue.open`, `.update`, `.close`, `.reopen` | Issues |
-| `work_item.<action>` | Tasks, incidents, epics and other work items, with the same actions |
+| `work_item.<action>` | Tasks, incidents, epics and other work items, with the same actions. GitLab sends those created through its REST issues API as `issue.<action>`; `object_attributes.type` says what they are |
 | `merge_request.open`, `.update`, `.close`, `.reopen`, `.merge`, `.approval`, `.approved`, `.unapproval`, `.unapproved` | Merge requests |
 | `note.issue`, `note.merge_request`, `note.commit`, `note.snippet`, `note.epic`, `note.other` | Comments, by what they are on. `object_attributes.action` is `create` or `update` |
 | `confidential_issue.<action>`, `confidential_work_item.<action>`, `confidential_note.<target>` | The same for confidential issues and work items, notes on them, and internal notes |
 | `push`, `tag_push` | |
-| `<object_kind>` or `<object_kind>.<action>` | Everything else, e.g. `pipeline`, `emoji.award`, `release.create`. Group member, project and subgroup events use GitLab's `event_name` |
+| `<object_kind>` or `<object_kind>.<action>` | Everything else, e.g. `pipeline`, `emoji.award`, `emoji.revoke`, `release.create`. Group member, project and subgroup events use GitLab's `event_name` |
 
 **Trust.** GitLab sends no role, so nobody is trusted until you say so.
 `trusted_users` is keyed on the numeric user id. Usernames are refused: people
