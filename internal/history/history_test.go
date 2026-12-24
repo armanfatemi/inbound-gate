@@ -209,7 +209,7 @@ func TestRetryThenFail(t *testing.T) {
 }
 
 func TestRejectedAndDuplicateAreMetadataOnly(t *testing.T) {
-	r := newRecorder(t, Options{StoreContent: true, Sources: []string{"github"}})
+	r := newRecorder(t, Options{StoreContent: true, Known: func(id string) bool { return id == "github" }})
 	write(t, r,
 		audit.Record{Time: t0, Stage: audit.StageRejected, Source: "github", HTTPStatus: 401, Reason: "authentication failed: signature does not match", RemoteIP: "203.0.113.9", BodyBytes: 77},
 		audit.Record{Time: t0, Stage: audit.StageRejected, Source: "evil<script>" + strings.Repeat("x", 500), HTTPStatus: 404, Reason: "unknown source"},

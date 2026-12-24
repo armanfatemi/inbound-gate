@@ -34,7 +34,8 @@ func (g *Gate) Handler() http.Handler {
 func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	id := r.PathValue("source")
-	in := Input{SourceID: id, Header: r.Header, RemoteIP: g.clientIP(r)}
+	snap := g.live.Load()
+	in := Input{SourceID: id, Header: r.Header, RemoteIP: snap.clientIP(r), snap: snap}
 	rec := audit.Record{Source: id, RemoteIP: in.RemoteIP}
 	rejectWith := func(status int, reason string) {
 		out := g.reject(in, rec, start, status, reason)
@@ -46,7 +47,7 @@ func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 		rejectWith(http.StatusMethodNotAllowed, "method "+r.Method+" not allowed; use POST")
 		return
 	}
-	src, ok := g.sources[id]
+	src, ok := snap.sources[id]
 	if !ok {
 		rejectWith(http.StatusNotFound, "unknown source")
 		return
@@ -60,7 +61,7 @@ func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 		rejectWith(http.StatusTooManyRequests, "rate limit exceeded")
 		return
 	}
-	max := g.cfg.Server.MaxBodyBytes
+	max := snap.cfg.Server.MaxBodyBytes
 	if r.ContentLength > max {
 		rejectWith(http.StatusRequestEntityTooLarge, "body larger than "+strconv.FormatInt(max, 10)+" bytes")
 		return
@@ -115,7 +116,7 @@ func (g *Gate) serveHealth(w http.ResponseWriter, r *http.Request) {
 // clientIP is the connection's address, or, when the connection comes from
 // a trusted proxy, the rightmost X-Forwarded-For address that is not itself
 // a trusted proxy.
-func (g *Gate) clientIP(r *http.Request) string {
+func (s *snapshot) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -125,7 +126,7 @@ func (g *Gate) clientIP(r *http.Request) string {
 		return host
 	}
 	addr = addr.Unmap()
-	trusted := g.cfg.Server.TrustedPrefixes
+	trusted := s.cfg.Server.TrustedPrefixes
 	if !allowedAddr(trusted, addr) {
 		return addr.String()
 	}
@@ -173,11 +174,11 @@ func (g *Gate) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", g.metrics.Handler())
 	mux.HandleFunc("GET /healthz", g.serveHealth)
-	if g.cfg.Server.AdminToken != "" {
-		mux.HandleFunc("GET /admin/quarantine", g.admin(g.serveList))
-		mux.HandleFunc("GET /admin/quarantine/{id}", g.admin(g.serveShow))
-		mux.HandleFunc("POST /admin/quarantine/{id}/release", g.admin(g.serveRelease))
-		mux.HandleFunc("POST /admin/quarantine/{id}/drop", g.admin(g.serveDrop))
+	if g.Config().Server.AdminToken != "" {
+		mux.HandleFunc("GET /admin/quarantine", g.Admin(g.serveList))
+		mux.HandleFunc("GET /admin/quarantine/{id}", g.Admin(g.serveShow))
+		mux.HandleFunc("POST /admin/quarantine/{id}/release", g.Admin(g.serveRelease))
+		mux.HandleFunc("POST /admin/quarantine/{id}/drop", g.Admin(g.serveDrop))
 	} else {
 		mux.HandleFunc("/admin/", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "admin API disabled; set server.admin_token_env"})
@@ -186,8 +187,10 @@ func (g *Gate) AdminHandler() http.Handler {
 	return mux
 }
 
-func (g *Gate) admin(next http.HandlerFunc) http.HandlerFunc {
-	want := []byte("Bearer " + g.cfg.Server.AdminToken)
+// Admin wraps a handler so that it needs the admin token, which the config
+// must have. A reload cannot change the token.
+func (g *Gate) Admin(next http.HandlerFunc) http.HandlerFunc {
+	want := []byte("Bearer " + g.Config().Server.AdminToken)
 	return func(w http.ResponseWriter, r *http.Request) {
 		got := []byte(r.Header.Get("Authorization"))
 		if subtle.ConstantTimeCompare(got, want) != 1 {
@@ -309,12 +312,13 @@ func (g *Gate) ReleaseTo(ctx context.Context, id, by, to string) (string, error)
 
 // releaseLane is where to send a released event.
 func (g *Gate) releaseLane(q *store.Quarantined, to string) (store.Lane, error) {
+	cfg := g.Config()
 	name := to
 	if to == "" {
 		name = q.Destination
 	}
 	if name != "" && name != config.DefaultDestination {
-		if g.cfg.Destinations[name] == nil {
+		if cfg.Destinations[name] == nil {
 			return store.Lane{}, fmt.Errorf("%w: %q is not in destinations, so the event stays held; add it back, or use gate quarantine release --to NAME (or --to %s)",
 				config.ErrNoDestination, name, config.DefaultDestination)
 		}
@@ -322,7 +326,7 @@ func (g *Gate) releaseLane(q *store.Quarantined, to string) (store.Lane, error) 
 	}
 	// The address in the current config, not the one stored with the event:
 	// that one may no longer be the agent's.
-	url, ok := g.cfg.DefaultURL(q.SourceID, q.URL)
+	url, ok := cfg.DefaultURL(q.SourceID, q.URL)
 	if !ok {
 		return store.Lane{}, fmt.Errorf("%w: source %q is not in the config, so its default destination is not known; the event stays held; use gate quarantine release --to NAME",
 			config.ErrNoDestination, q.SourceID)

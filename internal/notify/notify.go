@@ -355,7 +355,7 @@ func describe(err error) error {
 	var cert *tls.CertificateVerificationError
 	switch {
 	case errors.Is(err, context.Canceled):
-		return errors.New("interrupted by shutdown")
+		return errors.New("interrupted by shutdown or a reload")
 	case errors.As(err, &ne) && ne.Timeout():
 		return errors.New("timed out")
 	case errors.As(err, &dns):

@@ -4,7 +4,7 @@
 import { h, icon, mount } from "../lib/dom.js";
 import { api } from "../lib/api.js";
 import { registerView } from "../lib/registry.js";
-import { num, duration } from "../lib/format.js";
+import { num, duration, exact } from "../lib/format.js";
 import { pageHead, panel, skeletonRows, errorBox, actionBadge, trust } from "../lib/components.js";
 
 const yes = (b) => (b ? "On" : "Off");
@@ -104,7 +104,7 @@ registerView({
   key: "s",
   render(ctx) {
     const box = h("div", {}, skeletonRows(10));
-    mount(ctx.root, pageHead("Sources & policy", "What this gate accepts, how it cleans text, and the rules that decide. Read-only: change gate.yaml and restart to edit. Secrets are never shown here."), box);
+    mount(ctx.root, pageHead("Sources & policy", "What this gate accepts, how it cleans text, and the rules that decide. Read-only: change gate.yaml and reload the gate to edit. Secrets are never shown here."), box);
 
     Promise.all([api.get("/config"), api.get("/stats", { window: "24h" })]).then(([cfg, stats]) => {
       const counts = Object.fromEntries((stats.sources || []).map((s) => [s.source, s.total]));
@@ -132,6 +132,7 @@ registerView({
             h("dd", {}, h("span", { class: "chip" }, x.transport), h("code", {}, x.target), h("span", { class: "muted" }, `${x.timeout}, on error ${x.on_error}`)),
           ])) : h("p", { class: "muted" }, "None configured. Detectors are optional plug-ins that score text.")),
           panel("Gate", {}, h("dl", { class: "kv" },
+            h("dt", {}, "Config loaded"), h("dd", {}, exact(cfg.loaded_at).slice(0, 19), cfg.sha256 ? h("code", { title: "Start of the file's SHA-256" }, cfg.sha256) : null),
             h("dt", {}, "Webhooks"), h("dd", {}, h("code", {}, cfg.server.listen)),
             h("dt", {}, "Admin"), h("dd", {}, h("code", {}, cfg.server.admin_listen)),
             h("dt", {}, "Body limit"), h("dd", {}, `${num(cfg.server.max_body_bytes)} bytes`),
