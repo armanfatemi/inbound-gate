@@ -58,7 +58,7 @@ the gate's contract with you. The JSON Schema is
 | `received_at` | When the gate received the webhook (RFC 3339, UTC). |
 | `source.id` | The source id from the gate's config. |
 | `source.kind` | Adapter used: `github` or `generic`. |
-| `source.verified` | `true` when the sender's signature was checked and matched. |
+| `source.verified` | `true` when the sender's signature was checked and matched. Always `false` from `gate check`, which reads the event from the Actions runner and has no signature to check. |
 | `source.delivery_id` | The provider's delivery id, when it sends one. |
 | `event.type` | Event type, for example `issues.opened` or `pull_request.synchronize`. |
 | `event.structural` | Provider-generated values, keyed by their path in the payload. Hidden characters are removed from them too. |
@@ -109,7 +109,9 @@ them for named accounts. Anything the gate cannot place is `unknown`.
 
 ## Verifying the signature
 
-Every delivery carries two headers:
+Envelopes written to a file by `gate check` are not signed; see
+[github-actions.md](github-actions.md#what-the-envelope-says). Every delivery
+from a running gate carries two headers:
 
 ```
 X-Gate-Envelope-Id: env_7f3a

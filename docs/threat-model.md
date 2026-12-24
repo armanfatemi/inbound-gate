@@ -104,6 +104,24 @@ expose it to the internet.
 The audit log records decisions and hashes, not payload text, unless you set
 `audit.include_content`.
 
+## In GitHub Actions
+
+`gate check` and the [GitHub Action](github-actions.md) run the same
+classification, sanitizer, detectors and policy inside a workflow, with a
+smaller set of guarantees:
+
+- **No signature, replay or rate checks.** The event comes from the runner, so
+  you trust GitHub and the job. `source.verified` is `false`, and the envelope
+  file is not signed: any earlier or later step in the job can change it.
+- **The gate cannot protect a job from itself.** If the job checked out a pull
+  request's head, then the config, and any script the job runs, may be the
+  attacker's.
+- **The raw event stays readable.** It is in `GITHUB_EVENT_PATH` and in the
+  `github.event` context, and an agent with a token can fetch the issue again.
+  Only an agent that works from the envelope gets the cleaned text.
+- **No quarantine store.** A held event is not kept; the run ends without the
+  agent.
+
 ## The web UI
 
 The UI (`ui.enabled`, off by default) is a page and a JSON API on the
