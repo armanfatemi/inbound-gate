@@ -25,7 +25,7 @@ If you deploy the gate, you still have to:
 
 ## What the gate is for
 
-The gate sits between event sources (GitHub today, any signed JSON webhook
+The gate sits between event sources (GitHub, Slack, or any signed JSON webhook
 through the generic adapter) and an agent. It is a boundary of a narrow kind:
 it makes sure that what reaches the agent is authentic, fresh, cleaned and
 labelled, and that a policy you wrote, not the payload, decides what reaches
@@ -72,15 +72,22 @@ modelled on published attacks, and runs in CI.
 - **Label-like names chosen by maintainers.** Label and discussion category
   names stay structural because only people with triage rights create them;
   they are cleaned of hidden characters but not otherwise checked.
+- **Guests and compromised accounts in a Slack workspace.** Slack events do not
+  say that an author is a guest, so `slack.team_trust` covers guests as well.
+  List people in `trusted_users` where that matters.
+- **Slack content outside the event.** Earlier messages in a thread, file
+  contents and linked pages are not in the envelope. An agent that reads them
+  through the Slack API gets text the gate has not cleaned or labelled.
 - **A compromised or malicious source.** If the provider itself, or someone
   holding the webhook secret, sends a crafted payload with valid signatures,
   structural values can lie. Trust comes from the provider's own fields (for
-  GitHub, `author_association` and your `trusted_users`).
+  GitHub, `author_association` and your `trusted_users`; for Slack, only the ids
+  in your config).
 - **Trusted authors.** A maintainer's account can be compromised, and a
   maintainer can paste untrusted text. Trust levels describe who wrote the text,
   not whether it is safe.
 - **Other channels.** Tool results, MCP responses, retrieved documents, email
-  and chat are out of scope for v0.1.0.
+  and chat history are out of scope.
 - **Anything after delivery.** The gate cannot see what the agent does.
 
 ## Trust boundaries

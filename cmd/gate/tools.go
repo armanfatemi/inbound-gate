@@ -83,9 +83,9 @@ Examples:
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
 	headersFile := fs.String("headers", "", "file with request headers: a JSON object or 'Name: value' lines")
-	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources)")
+	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; slack payloads name their own event)")
 	verify := fs.Bool("verify", false, "check the signature in the headers instead of skipping it")
-	expect := fs.String("expect", "", "exit with status 1 unless the action is this (deliver, drop, quarantine, rejected)")
+	expect := fs.String("expect", "", "exit with status 1 unless the action is this (deliver, drop, quarantine, rejected, handshake)")
 	asJSON := fs.Bool("json", false, "print only the envelope as JSON")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -132,6 +132,8 @@ Examples:
 	action := "rejected"
 	if out.Envelope != nil {
 		action = string(out.Envelope.Policy.Action)
+	} else if out.Reply != "" {
+		action = "handshake"
 	}
 	if *asJSON && out.Envelope != nil {
 		enc := json.NewEncoder(stdout)
@@ -143,7 +145,7 @@ Examples:
 	if *expect != "" && *expect != action {
 		return fmt.Errorf("expected %s, got %s", *expect, action)
 	}
-	if out.Envelope == nil && *expect == "" {
+	if action == "rejected" && *expect == "" {
 		return fmt.Errorf("rejected with HTTP %d", out.Status)
 	}
 	return nil
@@ -153,6 +155,10 @@ func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify b
 	sig := "skipped (use --verify to check it)"
 	if verify {
 		sig = "verified"
+	}
+	if out.Reply != "" {
+		fmt.Fprintf(w, "handshake: HTTP %d, answered with %q; no event is created\n", out.Status, out.Reply)
+		return
 	}
 	if out.Envelope == nil {
 		fmt.Fprintf(w, "rejected:  HTTP %d: %s\n", out.Status, out.Reason)
@@ -371,7 +377,7 @@ Example:
 	cfgPath := configFlag(fs)
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
-	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones")
+	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones; not used for slack")
 	target := fs.String("url", "", "gate base URL (default: from server.listen)")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -410,6 +416,11 @@ Example:
 		req.Header.Set("X-GitHub-Delivery", randomID())
 		if v, ok := auth.ForSource(src).(*auth.HMAC); ok {
 			req.Header.Set(v.Header, v.Sign(body, ""))
+		}
+	case config.KindSlack:
+		if v, ok := auth.ForSource(src).(*auth.HMAC); ok {
+			req.Header.Set(v.TimestampHeader, now)
+			req.Header.Set(v.Header, v.Sign(body, now))
 		}
 	default:
 		if *event != "" && src.EventType.Header != "" {

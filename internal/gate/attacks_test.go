@@ -28,6 +28,7 @@ type attackCase struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	Pattern     string          `json:"pattern"`
+	Source      string          `json:"source"` // "" = github, or "slack"
 	Event       string          `json:"event"`
 	Payload     json.RawMessage `json:"payload"`
 	Raw         string          `json:"raw"`
@@ -126,7 +127,7 @@ func TestAttackCorpus(t *testing.T) {
 	}
 	dbPath := filepath.Join(t.TempDir(), "gate.db")
 	yaml := strings.NewReplacer("http://localhost:3000/events", agentSrv.URL, "path: gate.db", "path: "+dbPath).Replace(string(raw))
-	env := map[string]string{"GITHUB_WEBHOOK_SECRET": corpusWebhookSecret, "GATE_DELIVERY_SECRET": corpusDeliverySecret}
+	env := map[string]string{"GITHUB_WEBHOOK_SECRET": corpusWebhookSecret, "SLACK_SIGNING_SECRET": corpusWebhookSecret, "GATE_DELIVERY_SECRET": corpusDeliverySecret}
 	cfg, err := config.Parse([]byte(yaml), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +149,7 @@ func TestAttackCorpus(t *testing.T) {
 	for _, c := range loadCorpus(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			body := c.body(t)
+			attempt := 0
 			post := func(delivery string) (int, map[string]string) {
 				sent := body
 				sig := ghSignWith(corpusWebhookSecret, body)
@@ -158,11 +160,18 @@ func TestAttackCorpus(t *testing.T) {
 						sent = append(append([]byte{}, body...), ' ')
 					}
 				}
-				req, _ := http.NewRequest(http.MethodPost, srv.URL+"/in/github", bytes.NewReader(sent))
+				headers := map[string]string{"X-GitHub-Event": c.Event, "X-GitHub-Delivery": delivery, "X-Hub-Signature-256": sig}
+				source := "github"
+				if c.Source == "slack" {
+					source = "slack"
+					headers = slackHeaders(corpusWebhookSecret, body, time.Now().Add(time.Duration(attempt)*time.Second))
+				}
+				attempt++
+				req, _ := http.NewRequest(http.MethodPost, srv.URL+"/in/"+source, bytes.NewReader(sent))
 				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("X-GitHub-Event", c.Event)
-				req.Header.Set("X-GitHub-Delivery", delivery)
-				req.Header.Set("X-Hub-Signature-256", sig)
+				for k, v := range headers {
+					req.Header.Set(k, v)
+				}
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Fatal(err)

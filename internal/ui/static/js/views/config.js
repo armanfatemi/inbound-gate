@@ -17,7 +17,7 @@ function sourcePanel(src, count) {
     h("div", { class: "panel-head" },
       h("div", { class: "source-head" },
         h("h2", {}, src.id),
-        h("span", { class: "chip" }, src.kind === "github" ? "GitHub" : "Generic HMAC"),
+        h("span", { class: "chip" }, { github: "GitHub", slack: "Slack" }[src.kind] || "Generic HMAC"),
         h("span", { class: "endpoint" }, "POST " + src.path),
         src.signed ? h("span", { class: "chip good" }, icon("lock", 12), "Signed") : h("span", { class: "chip bad" }, icon("alert", 12), "Unsigned: anyone who can reach the gate can send events")),
       h("a", { class: "hint", href: `#/events?source=${encodeURIComponent(src.id)}&window=24h` }, `${num(count || 0)} events in 24 hours`)),
@@ -39,7 +39,9 @@ function sourcePanel(src, count) {
         ["Images", sz.images === "keep" ? "Kept" : "Removed"],
         ["Field limit", `${num(sz.max_field_chars)} characters`],
         ["Keep original body", yes(sz.retain_original) + " for held events"],
-        src.trusted_users && Object.keys(src.trusted_users).length ? ["Trusted users", h("span", { class: "chips" }, Object.entries(src.trusted_users).map(([u, t]) => h("span", { class: "chip" }, u, " ", trust(t))))] : null,
+        trustRow("Trusted users", src.trusted_users),
+        trustRow("Trusted bots", src.trusted_bots),
+        trustRow("Trust by workspace", src.team_trust),
         src.extra_structural && src.extra_structural.length ? ["Extra structural", src.extra_structural.map((p) => h("code", {}, p))] : null,
       ]))),
     src.fields && src.fields.length ? h("div", { class: "table-wrap" }, h("table", { class: "data", "aria-label": `Field mapping for ${src.id}` },
@@ -49,6 +51,11 @@ function sourcePanel(src, count) {
         h("td", {}, f.class === "authored" ? h("span", { class: "chip warn" }, "Authored") : h("span", { class: "chip" }, "Structural")),
         h("td", {}, f.author_path ? h("code", {}, f.author_path) : f.author || h("span", { class: "muted" }, "None")),
         h("td", {}, f.trust_path ? h("code", {}, f.trust_path) : f.trust ? trust(f.trust) : h("span", { class: "muted" }, "None"))))))) : null);
+}
+
+function trustRow(label, map) {
+  if (!map || !Object.keys(map).length) return null;
+  return [label, h("span", { class: "chips" }, Object.entries(map).map(([id, t]) => h("span", { class: "chip" }, id, " ", trust(t))))];
 }
 
 function chip(label, on) {

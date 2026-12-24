@@ -391,3 +391,32 @@ func TestUIValidation(t *testing.T) {
 		t.Fatal("unknown ui key accepted")
 	}
 }
+
+func TestSlackSource(t *testing.T) {
+	parse := func(source string) (*Config, error) {
+		return Parse([]byte("deliver: {url: \"http://a\", secret_env: X}\nsources:\n  - "+source), func(string) string { return "s" })
+	}
+	c, err := parse(`{id: s, kind: slack, secret_env: X, slack: {trusted_users: {U012: member, T1/W34: owner}, trusted_bots: {A1: external, B2: member, USLACKBOT: unknown}, team_trust: {T1: member, E1: member}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := c.Sources[0]; s.Unmapped != "drop" || s.Slack.TrustedUsers["U012"] != "member" {
+		t.Fatalf("%+v", s)
+	}
+	for source, want := range map[string]string{
+		`{id: s, kind: slack, secret_env: X, slack: {trusted_users: {"@alice": member}}}`: `slack.trusted_users: "@alice" is not a member id`,
+		`{id: s, kind: slack, secret_env: X, slack: {trusted_users: {U1: boss}}}`:         `slack.trusted_users[U1]: "boss" is not a trust level`,
+		`{id: s, kind: slack, secret_env: X, slack: {trusted_bots: {U1: member}}}`:        `slack.trusted_bots: "U1" is not an app id`,
+		`{id: s, kind: slack, secret_env: X, slack: {team_trust: {acme: member}}}`:        `slack.team_trust: "acme" is not a workspace id`,
+		`{id: s, kind: slack, secret_env: X, slack: {admins: {U1: member}}}`:              `field admins not found`,
+		`{id: s, kind: slack, secret_env: X, signature: {header: H}}`:                     `signature is set automatically for slack sources`,
+		`{id: s, kind: slack, secret_env: X, event_type: {path: type}}`:                   `slack sources map them automatically`,
+		`{id: s, kind: slack, secret_env: X, github: {trusted_users: {a: member}}}`:       `the github block only applies to github sources`,
+		`{id: s, kind: github, secret_env: X, slack: {team_trust: {T1: member}}}`:         `the slack block only applies to slack sources`,
+		`{id: s, kind: slack}`: `set secret_env or secret_file`,
+	} {
+		if _, err := parse(source); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", source, err, want)
+		}
+	}
+}

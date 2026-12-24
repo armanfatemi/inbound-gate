@@ -57,16 +57,16 @@ the gate's contract with you. The JSON Schema is
 | `envelope_id` | Unique id for this envelope. Use it to deduplicate retries. |
 | `received_at` | When the gate received the webhook (RFC 3339, UTC). |
 | `source.id` | The source id from the gate's config. |
-| `source.kind` | Adapter used: `github` or `generic`. |
+| `source.kind` | Adapter used: `github`, `slack` or `generic`. |
 | `source.verified` | `true` when the sender's signature was checked and matched. |
 | `source.delivery_id` | The provider's delivery id, when it sends one. |
 | `event.type` | Event type, for example `issues.opened` or `pull_request.synchronize`. |
-| `event.structural` | Provider-generated values, keyed by their path in the payload. Hidden characters are removed from them too. |
+| `event.structural` | Provider-generated values, keyed by their path in the payload. `slack` sources add a few booleans the gate works out from ids and content, listed in [config.md](config.md#slack-sources). Hidden characters are removed from them too. |
 | `event.modifications` | Present only when hidden characters were removed from a structural value: `{name, kind, count}` per value and kind. These count as hidden content in policy. |
 | `untrusted[].name` | Path of the field in the payload, for example `comment.body`. |
 | `untrusted[].author` | Who wrote it, and their trust level. |
 | `untrusted[].text` | The text after sanitizing. Empty when `redacted` is true. |
-| `untrusted[].original_sha256` | SHA-256 of the text before sanitizing. |
+| `untrusted[].original_sha256` | SHA-256 of the text before sanitizing. For `slack` sources, of the text after Slack's escaping is decoded and a block's pieces are joined (see [config.md](config.md#slack-sources)). |
 | `untrusted[].modifications` | What the sanitizer removed or changed, by kind and count. |
 | `untrusted[].truncated` | `true` when the text was cut to the configured length. |
 | `untrusted[].redacted` | `true` when a policy rule removed the text. |

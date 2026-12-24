@@ -76,6 +76,14 @@ func (g *Gate) serveIngress(w http.ResponseWriter, r *http.Request) {
 	in.Body = body
 
 	out := g.Process(r.Context(), in)
+	if out.Stage == audit.StageHandshake {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(out.Status)
+		_, _ = io.WriteString(w, out.Reply)
+		return
+	}
 	if out.Accepted() {
 		resp := map[string]string{"status": "accepted"}
 		if out.Stage == audit.StageDuplicate {

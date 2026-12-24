@@ -28,6 +28,8 @@ type sourceView struct {
 	DeliverURL      string            `json:"deliver_url"`
 	Sanitize        sanitizeView      `json:"sanitize"`
 	TrustedUsers    map[string]string `json:"trusted_users,omitempty"`
+	TrustedBots     map[string]string `json:"trusted_bots,omitempty"`
+	TeamTrust       map[string]string `json:"team_trust,omitempty"`
 	ExtraStructural []string          `json:"extra_structural,omitempty"`
 	EventType       *locatorView      `json:"event_type,omitempty"`
 	DeliveryID      *locatorView      `json:"delivery_id,omitempty"`
@@ -151,6 +153,11 @@ func viewSource(src *config.Source) sourceView {
 		if v.Signed {
 			v.Signature = &signatureView{Header: "X-Hub-Signature-256", Algorithm: "sha256", Encoding: "hex"}
 		}
+	case config.KindSlack:
+		if v.Signed {
+			v.Signature = &signatureView{Header: "X-Slack-Signature", Algorithm: "sha256", Encoding: "hex", TimestampHeader: "X-Slack-Request-Timestamp", Tolerance: "5m"}
+		}
+		v.TrustedUsers, v.TrustedBots, v.TeamTrust = src.Slack.TrustedUsers, src.Slack.TrustedBots, src.Slack.TeamTrust
 	case config.KindGeneric:
 		sig := src.Signature
 		if v.Signed {

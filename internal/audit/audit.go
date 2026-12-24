@@ -18,6 +18,7 @@ import (
 const (
 	StageRejected       = "rejected"        // failed an ingress or authentication check
 	StageDuplicate      = "duplicate"       // already accepted inside the dedupe window
+	StageHandshake      = "handshake"       // the provider checked the endpoint; answered, no event
 	StageDecided        = "decided"         // policy decided; envelope queued, held or dropped
 	StageDelivered      = "delivered"       // agent accepted the envelope
 	StageDeliveryRetry  = "delivery_retry"  // an attempt failed; will retry

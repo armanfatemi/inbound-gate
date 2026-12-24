@@ -101,6 +101,9 @@ the web UI, an example agent and a stream of sample webhooks; open
 - **GitHub adapter** for issues, comments, pull requests, reviews, discussions
   and pushes, with trust from `author_association`. A **generic adapter** for
   any HMAC-signed JSON webhook, mapped with JSON paths.
+- **Slack adapter** for the Events API: messages, mentions, edits, files and
+  link previews, with trust you assign to member, app and workspace ids. See
+  [slack.md](docs/slack.md).
 - **Sanitizer** for HTML comments and hidden elements, invisible,
   bidirectional and tag characters, chat-template tokens, hidden Markdown, and
   optional link defanging. Every change is reported per field.
@@ -126,6 +129,7 @@ the web UI, an example agent and a stream of sample webhooks; open
 
 - [Quickstart](docs/quickstart.md)
 - [Configuration reference](docs/config.md)
+- [Slack](docs/slack.md): creating the app and what the agent receives
 - [Web UI](docs/ui.md): enabling it, security, and adding a page
 - [Envelope contract](docs/envelope.md) and its [JSON Schema](envelope/schema.json)
 - [Threat model](docs/threat-model.md), including what the gate does not stop
