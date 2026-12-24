@@ -56,79 +56,13 @@ CREATE TABLE IF NOT EXISTS quarantine (
 	status      TEXT NOT NULL DEFAULT 'held',
 	created_at  INTEGER NOT NULL,
 	updated_at  INTEGER NOT NULL,
+	rule        TEXT NOT NULL DEFAULT '',
 	destination TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS quarantine_status_idx ON quarantine(status, created_at);
+CREATE INDEX IF NOT EXISTS quarantine_updated_idx ON quarantine(status, updated_at);
+CREATE INDEX IF NOT EXISTS quarantine_text_idx ON quarantine(updated_at) WHERE length(envelope) > 0 AND status IN ('released', 'dropped');
 `
-
-// addedColumns are columns newer than the first release, added to databases
-// created before them. Each needs a default, so that an older gate can still
-// write to the file.
-var addedColumns = []struct{ table, column, def string }{
-	{"outbox", "destination", "TEXT NOT NULL DEFAULT ''"},
-	{"quarantine", "destination", "TEXT NOT NULL DEFAULT ''"},
-}
-
-// lateSchema needs the added columns. Deliveries are read one lane at a
-// time, so the old index over all due rows is no longer used.
-const lateSchema = `
-CREATE INDEX IF NOT EXISTS outbox_lane_idx ON outbox(destination, url, next_attempt_at, created_at);
-DROP INDEX IF EXISTS outbox_due_idx;
-`
-
-// migrate creates missing tables, columns and indexes. Once a database is
-// up to date it writes nothing.
-func migrate(db *sql.DB) error {
-	if _, err := db.Exec(schema); err != nil {
-		return err
-	}
-	if missing, err := missingColumns(db); err != nil {
-		return err
-	} else if len(missing) > 0 {
-		if err := addColumns(db); err != nil {
-			return err
-		}
-	}
-	_, err := db.Exec(lateSchema)
-	return err
-}
-
-// addColumns looks again inside a write transaction, since another process
-// (the server, or a gate quarantine command) may be migrating the same file.
-func addColumns(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	missing, err := missingColumns(tx)
-	if err != nil {
-		return err
-	}
-	for _, ddl := range missing {
-		if _, err := tx.Exec(ddl); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// missingColumns returns the statements that add the columns db lacks.
-func missingColumns(db interface {
-	QueryRow(string, ...any) *sql.Row
-}) ([]string, error) {
-	var out []string
-	for _, c := range addedColumns {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {
-			return nil, err
-		}
-		if n == 0 {
-			out = append(out, `ALTER TABLE `+c.table+` ADD COLUMN `+c.column+` `+c.def)
-		}
-	}
-	return out, nil
-}
 
 // Open opens or creates the database at path. Use ":memory:" in tests.
 func Open(path string) (*Store, error) {
@@ -193,6 +127,7 @@ type Commit struct {
 	Action      string // deliver, drop or quarantine
 	EnvelopeID  string
 	EventType   string
+	Rule        string // policy rule that decided
 	Destination string // named destination, or "" for the source's default
 	URL         string // delivery URL; empty for a named destination, whose URL is in the config
 	Envelope    []byte
@@ -235,9 +170,9 @@ func (s *Store) Commit(ctx context.Context, c Commit) error {
 			c.EnvelopeID, c.Source, c.Destination, c.URL, c.Envelope, now, now)
 	case "quarantine":
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO quarantine(envelope_id, source_id, event_type, destination, url, reason, envelope, original, created_at, updated_at)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.EnvelopeID, c.Source, c.EventType, c.Destination, c.URL, c.Reason, c.Envelope, c.Original, now, now)
+			`INSERT INTO quarantine(envelope_id, source_id, event_type, rule, destination, url, reason, envelope, original, created_at, updated_at)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.EnvelopeID, c.Source, c.EventType, c.Rule, c.Destination, c.URL, c.Reason, c.Envelope, c.Original, now, now)
 	case "drop":
 	default:
 		return fmt.Errorf("store: unknown action %q", c.Action)
@@ -357,8 +292,8 @@ func (s *Store) FailToQuarantine(ctx context.Context, id, eventType, reason stri
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO quarantine(envelope_id, source_id, event_type, destination, url, reason, envelope, created_at, updated_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO quarantine(envelope_id, source_id, event_type, destination, url, reason, envelope, created_at, updated_at, rule)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, `+ruleOf("?7")+`)
 		 ON CONFLICT(envelope_id) DO UPDATE SET
 		   status = 'held', destination = excluded.destination, url = excluded.url, reason = excluded.reason, envelope = excluded.envelope, updated_at = excluded.updated_at`,
 		id, source, eventType, lane.Destination, lane.URL, reason, env, at.UnixMilli(), at.UnixMilli()); err != nil {
@@ -372,59 +307,6 @@ func (s *Store) OutboxDepth(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM outbox`).Scan(&n)
 	return n, err
-}
-
-// Quarantined is one held event.
-type Quarantined struct {
-	EnvelopeID string    `json:"envelope_id"`
-	SourceID   string    `json:"source_id"`
-	EventType  string    `json:"event_type"`
-	Reason     string    `json:"reason"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	// Destination is where a release sends it: a named destination, or ""
-	// for the source's default, whose address is then in URL.
-	Destination string `json:"destination,omitempty"`
-	URL         string `json:"-"`
-	Envelope    []byte `json:"-"`
-	Original    []byte `json:"-"`
-}
-
-// Quarantine statuses.
-const (
-	StatusHeld     = "held"
-	StatusReleased = "released"
-	StatusDropped  = "dropped"
-)
-
-// ListQuarantine returns quarantined events with status (all if empty),
-// newest first.
-func (s *Store) ListQuarantine(ctx context.Context, status string, limit int) ([]Quarantined, error) {
-	q := `SELECT envelope_id, source_id, event_type, reason, status, created_at, updated_at FROM quarantine`
-	args := []any{}
-	if status != "" {
-		q += ` WHERE status = ?`
-		args = append(args, status)
-	}
-	q += ` ORDER BY created_at DESC, envelope_id LIMIT ?`
-	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Quarantined
-	for rows.Next() {
-		var r Quarantined
-		var c, u int64
-		if err := rows.Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Reason, &r.Status, &c, &u); err != nil {
-			return nil, err
-		}
-		r.CreatedAt, r.UpdatedAt = time.UnixMilli(c).UTC(), time.UnixMilli(u).UTC()
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // QuarantineCounts returns how many quarantined events have each status.
@@ -451,9 +333,9 @@ func (s *Store) GetQuarantine(ctx context.Context, id string) (*Quarantined, err
 	var r Quarantined
 	var c, u int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT envelope_id, source_id, event_type, reason, status, created_at, updated_at, destination, url, envelope, original
+		`SELECT envelope_id, source_id, event_type, reason, status, created_at, updated_at, rule, destination, url, envelope, original
 		 FROM quarantine WHERE envelope_id = ?`, id).
-		Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Reason, &r.Status, &c, &u, &r.Destination, &r.URL, &r.Envelope, &r.Original)
+		Scan(&r.EnvelopeID, &r.SourceID, &r.EventType, &r.Reason, &r.Status, &c, &u, &r.Rule, &r.Destination, &r.URL, &r.Envelope, &r.Original)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -464,7 +346,7 @@ func (s *Store) GetQuarantine(ctx context.Context, id string) (*Quarantined, err
 	return &r, nil
 }
 
-// ErrNotHeld means the event was already released or dropped.
+// ErrNotHeld means the event was already released or dropped, or has expired.
 var ErrNotHeld = errors.New("store: event is not held")
 
 // Release queues a held event for delivery to lane with the given (updated)

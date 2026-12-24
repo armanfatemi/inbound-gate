@@ -30,12 +30,13 @@ type Config struct {
 	// Destinations are agents a policy rule can choose with "to".
 	Destinations map[string]*Destination `yaml:"destinations"`
 
-	Audit     Audit      `yaml:"audit"`
-	Sanitize  Sanitize   `yaml:"-"`
-	Sources   []Source   `yaml:"sources"`
-	Detectors []Detector `yaml:"detectors"`
-	Policy    Policy     `yaml:"policy"`
-	UI        UI         `yaml:"ui"`
+	Audit      Audit      `yaml:"audit"`
+	Sanitize   Sanitize   `yaml:"-"`
+	Sources    []Source   `yaml:"sources"`
+	Detectors  []Detector `yaml:"detectors"`
+	Policy     Policy     `yaml:"policy"`
+	Quarantine Quarantine `yaml:"quarantine"`
+	UI         UI         `yaml:"ui"`
 
 	SanitizeRaw yaml.Node `yaml:"sanitize"`
 
@@ -367,6 +368,9 @@ func (c *Config) applyDefaults() {
 	if c.Policy.Default == "" {
 		c.Policy.Default = "quarantine"
 	}
+	if c.Quarantine.Notify.Interval == 0 {
+		c.Quarantine.Notify.Interval = Duration(time.Minute)
+	}
 	if c.UI.Retention == 0 {
 		c.UI.Retention = Duration(168 * time.Hour)
 	}
@@ -569,6 +573,8 @@ func (c *Config) resolve(getenv func(string) string) error {
 			}
 		}
 	}
+
+	c.resolveQuarantine(&errs, getenv)
 
 	// UI.
 	if c.UI.Retention.D() < time.Minute {
@@ -856,8 +862,14 @@ func validTrust(t string) bool {
 }
 
 func secret(getenv func(string) string, env, file string) ([]byte, error) {
+	return envOrFile(getenv, "secret", env, file)
+}
+
+// envOrFile reads a value from the variable named by <key>_env or the file
+// named by <key>_file. It returns nil if neither is set.
+func envOrFile(getenv func(string) string, key, env, file string) ([]byte, error) {
 	if env != "" && file != "" {
-		return nil, errors.New("set secret_env or secret_file, not both")
+		return nil, fmt.Errorf("set %s_env or %s_file, not both", key, key)
 	}
 	if env != "" {
 		v := getenv(env)
@@ -869,11 +881,11 @@ func secret(getenv func(string) string, env, file string) ([]byte, error) {
 	if file != "" {
 		b, err := os.ReadFile(file)
 		if err != nil {
-			return nil, fmt.Errorf("secret_file: %v", err)
+			return nil, fmt.Errorf("%s_file: %v", key, err)
 		}
 		b = bytes.TrimRight(b, "\r\n")
 		if len(b) == 0 {
-			return nil, fmt.Errorf("secret_file %s is empty", file)
+			return nil, fmt.Errorf("%s_file %s is empty", key, file)
 		}
 		return b, nil
 	}

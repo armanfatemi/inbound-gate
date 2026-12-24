@@ -138,10 +138,10 @@ func TestReleaseDestination(t *testing.T) {
 		st := openStore(t)
 		g := splitGate(t, st, splitConfig, true)
 		id := process(g, "issues", hidden).Envelope.EnvelopeID
-		if err := g.ReleaseTo(ctx, id, "me", "nope"); !errors.Is(err, config.ErrNoDestination) {
+		if _, err := g.ReleaseTo(ctx, id, "me", "nope"); !errors.Is(err, config.ErrNoDestination) {
 			t.Fatalf("unknown name: %v", err)
 		}
-		if err := g.ReleaseTo(ctx, id, "me", "triage"); err != nil {
+		if _, err := g.ReleaseTo(ctx, id, "me", "triage"); err != nil {
 			t.Fatal(err)
 		}
 		if got := lanes(t, st); len(got) != 1 || got[0].Destination != "triage" {
@@ -177,7 +177,7 @@ func TestReleaseDestination(t *testing.T) {
 		if q, _ := st.GetQuarantine(ctx, id); q.Status != store.StatusHeld || len(lanes(t, st)) != 0 {
 			t.Fatalf("must stay held: %+v", q)
 		}
-		if err := g.ReleaseTo(ctx, id, "me", config.DefaultDestination); err != nil {
+		if _, err := g.ReleaseTo(ctx, id, "me", config.DefaultDestination); err != nil {
 			t.Fatal(err)
 		}
 		if got := lanes(t, st); len(got) != 1 || got[0] != defaultLane {
@@ -188,7 +188,7 @@ func TestReleaseDestination(t *testing.T) {
 		st := openStore(t)
 		id := process(splitGate(t, st, splitConfig, false), "issues", plain).Envelope.EnvelopeID
 		g := splitGate(t, st, strings.Replace(splitConfig, "{id: gh,", "{id: gh2,", 1), true)
-		if err := g.ReleaseTo(ctx, id, "me", config.DefaultDestination); !errors.Is(err, config.ErrNoDestination) {
+		if _, err := g.ReleaseTo(ctx, id, "me", config.DefaultDestination); !errors.Is(err, config.ErrNoDestination) {
 			t.Fatalf("got %v", err)
 		}
 	})

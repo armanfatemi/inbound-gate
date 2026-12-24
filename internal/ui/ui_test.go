@@ -31,6 +31,8 @@ const (
 	adminToken     = "admin-token-value-9012"
 	detectorToken  = "detector-token-value-3456"
 	destSecret     = "destination-secret-value-7890"
+	alertURL       = "https://hooks.alerts.example/services/alert-url-7890"
+	alertSecret    = "alert-secret-value-2468"
 	previousSecret = "previous-secret-value-7890"
 )
 
@@ -91,6 +93,12 @@ policy:
       when: trust_at_least(min_trust, "collaborator")
       action: deliver
       to: owners
+quarantine:
+  retention: 48h
+  notify:
+    targets:
+      - {name: ops, format: slack, url_env: ALERT_URL}
+      - {name: pager, format: json, url_env: ALERT_URL, secret_env: ALERT_SECRET}
 ui:
   enabled: true
   store_content: ` + fmt.Sprint(storeContent) + `
@@ -108,7 +116,7 @@ type harness struct {
 
 func newHarness(t *testing.T, withToken, storeContent bool) *harness {
 	t.Helper()
-	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "DEST": destSecret, "ADMIN": adminToken, "OLD_HELPDESK_SECRET": previousSecret}
+	env := map[string]string{"GH": ghSecret, "OUT": deliverySecret, "DEST": destSecret, "ADMIN": adminToken, "OLD_HELPDESK_SECRET": previousSecret, "ALERT_URL": alertURL, "ALERT_SECRET": alertSecret}
 	cfg, err := config.Parse([]byte(testConfig(withToken, storeContent)), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -441,12 +449,12 @@ func TestConfigViewHasNoSecrets(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, destSecret, "DEST", "pass-in-url", "query-secret", "Authorization", previousSecret, "OLD_HELPDESK_SECRET", "secret_env"} {
+	for _, secret := range []string{ghSecret, deliverySecret, adminToken, detectorToken, destSecret, "DEST", "pass-in-url", "query-secret", "Authorization", previousSecret, "OLD_HELPDESK_SECRET", "secret_env", "hooks.alerts.example", "alert-url", alertSecret, "ALERT_URL", "ALERT_SECRET"} {
 		if strings.Contains(body, secret) {
 			t.Errorf("config view contains %q", secret)
 		}
 	}
-	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"to":"owners"`, `"name":"owners"`, `http://127.0.0.1:2/`, `"own_secret":true`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`} {
+	for _, want := range []string{`"id":"github"`, `"hidden-content"`, `hidden_content`, `"octocat":"owner"`, `"phrases"`, `"X-Slack-Signature"`, `"A0CIBOT001":"external"`, `"T0HOME0001":"contributor"`, `http://127.0.0.1:1/events`, `"to":"owners"`, `"name":"owners"`, `http://127.0.0.1:2/`, `"own_secret":true`, `"X-Sig"`, `"rotating":true`, `"signed":false,"token_only":true`, `"scheme":"token"`, `"retention":"48h"`, `"name":"pager","format":"json"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("config view missing %s", want)
 		}
@@ -504,6 +512,37 @@ func TestQuarantineActions(t *testing.T) {
 	}
 	if q, _ := h.st.GetQuarantine(context.Background(), id2); q.Status != store.StatusDropped {
 		t.Fatalf("drop not stored: %s", q.Status)
+	}
+}
+
+func TestExpiredEventIsShownWithoutItsText(t *testing.T) {
+	h := newHarness(t, true, true)
+	auth := withToken(adminToken)
+	b := issue(1, "their words <!-- b -->", "NONE")
+	id := h.send(b, sign(b))
+	if _, err := h.st.DB().Exec(`UPDATE quarantine SET updated_at = ?`, time.Now().Add(-49*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.g.ExpireQuarantine(context.Background()); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	w := h.do(http.MethodGet, "/ui/api/v1/events/"+id, auth)
+	if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, `"status":"expired"`) || !strings.Contains(body, `"stage":"expired"`) ||
+		strings.Contains(body, "their words") || !strings.Contains(body, `"content_stored":false`) {
+		t.Fatalf("%d %s", w.Code, body)
+	}
+	if w := h.do(http.MethodGet, "/ui/api/v1/quarantine?status=expired", auth); w.Code != 200 || !strings.Contains(w.Body.String(), id) || !strings.Contains(w.Body.String(), `"rule":"hidden-content"`) {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if w := h.do(http.MethodGet, "/ui/api/v1/events?status=expired", auth); w.Code != 200 || !strings.Contains(w.Body.String(), id) {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if w := h.do(http.MethodPost, "/ui/api/v1/quarantine/"+id+"/release", auth); w.Code != http.StatusConflict {
+		t.Fatalf("release after expiry: %d", w.Code)
+	}
+	// The admin API can still describe it.
+	if w := h.do(http.MethodGet, "/admin/quarantine/"+id, auth); w.Code != 200 || !strings.Contains(w.Body.String(), `"envelope":null`) {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
 

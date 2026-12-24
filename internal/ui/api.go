@@ -191,7 +191,7 @@ func (s *Server) getEvent(w http.ResponseWriter, r *http.Request) {
 	}{Detail: d}
 	if d.EnvelopeID != "" {
 		if q, err := s.opts.Store.GetQuarantine(r.Context(), d.EnvelopeID); err == nil {
-			out.Quarantine = &quarantineState{Status: q.Status, Reason: q.Reason, HeldSince: q.CreatedAt, UpdatedAt: q.UpdatedAt, HasOriginal: len(q.Original) > 0}
+			out.Quarantine = &quarantineState{Status: q.Status, Reason: q.Reason, HeldSince: q.HeldSince(), UpdatedAt: q.UpdatedAt, HasOriginal: len(q.Original) > 0}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -246,7 +246,6 @@ type quarantineItem struct {
 	Author   string `json:"author,omitempty"`
 	Trust    string `json:"trust,omitempty"`
 	Removals int    `json:"removals"`
-	Rule     string `json:"rule,omitempty"`
 	InUI     bool   `json:"in_history"`
 }
 
@@ -257,9 +256,9 @@ func (s *Server) listQuarantine(w http.ResponseWriter, r *http.Request) {
 		status = store.StatusHeld
 	case "all":
 		status = ""
-	case store.StatusHeld, store.StatusReleased, store.StatusDropped:
+	case store.StatusHeld, store.StatusReleased, store.StatusDropped, store.StatusExpired:
 	default:
-		writeError(w, http.StatusBadRequest, "status must be held, released, dropped or all")
+		writeError(w, http.StatusBadRequest, "status must be held, released, dropped, expired or all")
 		return
 	}
 	list, err := s.opts.Store.ListQuarantine(r.Context(), status, 500)
@@ -280,7 +279,7 @@ func (s *Server) listQuarantine(w http.ResponseWriter, r *http.Request) {
 	for _, q := range list {
 		it := quarantineItem{Quarantined: q}
 		if e, ok := known[q.EnvelopeID]; ok {
-			it.Author, it.Trust, it.Removals, it.Rule, it.InUI = e.Author, e.Trust, e.Removals, e.Rule, true
+			it.Author, it.Trust, it.Removals, it.InUI = e.Author, e.Trust, e.Removals, true
 		}
 		items = append(items, it)
 	}
@@ -314,7 +313,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, done string, fn fun
 	case errors.Is(err, config.ErrNoDestination):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotHeld):
-		writeError(w, http.StatusConflict, "this event was already released or dropped")
+		writeError(w, http.StatusConflict, "this event was already released or dropped, or has expired")
 	default:
 		s.serverError(w, err)
 	}

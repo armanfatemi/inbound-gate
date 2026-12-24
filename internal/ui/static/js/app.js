@@ -207,7 +207,7 @@ async function boot() {
   live.start();
   route();
   refreshHeld();
-  live.on("event", (e) => { if (e.status === "held" || e.status === "released" || e.status === "dropped") refreshHeld(); });
+  live.on("event", (e) => { if (e.status === "held" || e.status === "released" || e.status === "dropped" || e.status === "expired") refreshHeld(); });
 }
 
 async function refreshHeld() {

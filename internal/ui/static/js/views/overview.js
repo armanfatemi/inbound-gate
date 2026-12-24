@@ -16,7 +16,7 @@ export const SERIES = [
   { key: "delivered", label: "Delivered", tone: "delivered", statuses: ["delivered"] },
   { key: "inflight", label: "Queued or retrying", tone: "pending", statuses: ["pending", "retrying", "released"] },
   { key: "held", label: "Held", tone: "held", statuses: ["held"] },
-  { key: "dropped", label: "Dropped", tone: "dropped", statuses: ["dropped"] },
+  { key: "dropped", label: "Dropped", tone: "dropped", statuses: ["dropped", "expired"] },
   { key: "rejected", label: "Rejected", tone: "rejected", statuses: ["rejected", "error"] },
   { key: "duplicate", label: "Duplicate", tone: "duplicate", statuses: ["duplicate"] },
 ];
@@ -109,7 +109,7 @@ registerView({
         stat({ label: "Received", tone: "received", value: rec, note: "Accepted and decided" }),
         stat({ label: "Delivered", tone: "delivered", value: t.delivered || 0, note: rec ? `${pct(t.delivered || 0, rec)} of received` : "", href: "#/events?status=delivered" }),
         stat({ label: "Held", tone: "held", value: t.held || 0, note: `${num((stats.quarantine && stats.quarantine.held) || 0)} in quarantine now`, href: "#/quarantine" }),
-        stat({ label: "Dropped", tone: "dropped", value: t.dropped || 0, note: "By policy or an operator", href: "#/events?status=dropped" }),
+        stat({ label: "Dropped", tone: "dropped", value: t.dropped || 0, note: t.expired ? `And ${num(t.expired)} expired in quarantine` : "By policy or an operator", href: "#/events?status=dropped" }),
         stat({ label: "Rejected", tone: "rejected", value: st.rejected, note: "Failed a check", href: "#/events?status=rejected" }),
         stat({ label: "Duplicates", tone: "duplicate", value: t.duplicate || 0, note: "Replays and retries ignored", href: "#/events?status=duplicate" }));
 

@@ -25,6 +25,10 @@ func main() {
 // errUsage marks a command-line mistake (exit code 2).
 var errUsage = errors.New("usage")
 
+// errPartial means some of the requested changes were made and others were
+// not (exit code 3).
+var errPartial = errors.New("partly done")
+
 type command struct {
 	name    string
 	summary string
@@ -71,6 +75,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		case errors.Is(err, errUsage):
 			fmt.Fprintf(stderr, "gate %s: %v\n", c.name, err)
 			return 2
+		case errors.Is(err, errPartial):
+			fmt.Fprintf(stderr, "gate %s: %v\n", c.name, err)
+			return 3
 		default:
 			fmt.Fprintf(stderr, "gate %s: %v\n", c.name, err)
 			return 1

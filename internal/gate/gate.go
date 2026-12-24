@@ -82,6 +82,9 @@ func New(cfg *config.Config, st *store.Store, opts Options) (*Gate, error) {
 	if g.now == nil {
 		g.now = time.Now
 	}
+	if st != nil {
+		g.metrics.WatchQuarantine(st.HeldStats)
+	}
 	if g.newID == nil {
 		g.newID = NewEnvelopeID
 	}
@@ -272,6 +275,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 
 	rec.EnvelopeID = env.EnvelopeID
 	rec.Action, rec.Rule, rec.Reason = string(d.Action), d.Rule, d.Reason
+	rec.MinTrust = minTrust(env.Untrusted)
 	rec.Fields = audit.Fields(env.Untrusted, g.audit.IncludeContent)
 	rec.Redacted = env.Policy.Redacted
 	rec.Detectors = env.Detectors
@@ -294,7 +298,7 @@ func (g *Gate) Process(ctx context.Context, in Input) Outcome {
 	}
 	c := store.Commit{
 		Source: src.cfg.ID, Keys: keys, DedupeAfter: after, At: received, Action: string(d.Action),
-		EnvelopeID: env.EnvelopeID, EventType: ev.Type, Destination: lane.Destination, URL: lane.URL, Envelope: raw, Reason: d.Reason,
+		EnvelopeID: env.EnvelopeID, EventType: ev.Type, Rule: d.Rule, Destination: lane.Destination, URL: lane.URL, Envelope: raw, Reason: d.Reason,
 	}
 	if d.Action == envelope.ActionQuarantine && src.cfg.Sanitize.RetainOriginal {
 		c.Original = in.Body
@@ -326,6 +330,15 @@ func destinationName(l store.Lane) string {
 		return config.DefaultDestination
 	}
 	return l.Destination
+}
+
+// minTrust is the lowest trust among the fields, as policy rules see it.
+func minTrust(fields []envelope.Field) string {
+	ts := make([]envelope.Trust, len(fields))
+	for i, f := range fields {
+		ts[i] = f.Author.Trust
+	}
+	return string(envelope.Lowest(ts))
 }
 
 // dedupeKeys are the keys an event is remembered by: the delivery id and a

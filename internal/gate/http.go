@@ -228,7 +228,11 @@ func (g *Gate) serveShow(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"item": q, "envelope": json.RawMessage(q.Envelope)})
+	var env json.RawMessage // null once the stored text was deleted
+	if len(q.Envelope) > 0 {
+		env = q.Envelope
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": q, "envelope": env})
 }
 
 func (g *Gate) serveRelease(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +258,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, config.ErrNoDestination):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotHeld):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "event was already released or dropped"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "event was already released or dropped, or has expired"})
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
@@ -264,42 +268,43 @@ func writeStoreError(w http.ResponseWriter, err error) {
 // held for: the one its delivery failed at, or its source's default when a
 // rule held it. by names who released it, for the audit log.
 func (g *Gate) Release(ctx context.Context, id, by string) error {
-	return g.ReleaseTo(ctx, id, by, "")
+	_, err := g.ReleaseTo(ctx, id, by, "")
+	return err
 }
 
 // ReleaseTo is Release to another destination: a name from the config, or
 // config.DefaultDestination for the source's default. If the destination is
 // not in the config, the event stays held and the error is
-// config.ErrNoDestination.
-func (g *Gate) ReleaseTo(ctx context.Context, id, by, to string) error {
+// config.ErrNoDestination. It returns the name of the destination used.
+func (g *Gate) ReleaseTo(ctx context.Context, id, by, to string) (string, error) {
 	q, err := g.store.GetQuarantine(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if q.Status != store.StatusHeld {
-		return store.ErrNotHeld
+		return "", store.ErrNotHeld
 	}
 	lane, err := g.releaseLane(q, to)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var env envelope.Envelope
 	if err := json.Unmarshal(q.Envelope, &env); err != nil {
-		return err
+		return "", err
 	}
 	env.Policy.Action = envelope.ActionDeliver
 	env.Policy.Released = true
 	env.Policy.Reason = "released by operator; held because: " + q.Reason
 	raw, err := json.Marshal(env)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := g.store.Release(ctx, id, lane, raw, g.now()); err != nil {
-		return err
+		return "", err
 	}
 	g.audit.Log(audit.Record{Stage: audit.StageReleased, Source: q.SourceID, EnvelopeID: id, EventType: q.EventType, Destination: destinationName(lane), Reason: "released by " + by, Envelope: raw})
 	g.notify()
-	return nil
+	return destinationName(lane), nil
 }
 
 // releaseLane is where to send a released event.
