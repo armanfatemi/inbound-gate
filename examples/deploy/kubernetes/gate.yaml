@@ -1,5 +1,5 @@
 # For the manifests in this directory; kustomization.yaml puts it in a
-# ConfigMap. Every key here also works with v0.1.2.
+# ConfigMap.
 server:
   listen: ":8080"
   admin_listen: ":9090"                 # networkpolicy.yaml says who may connect

@@ -530,7 +530,8 @@ webhooks, so it cannot go through the gate.
 
 For [Linear's webhooks](https://linear.app/developers/webhooks), including
 [agent sessions](https://linear.app/developers/agent-interaction). See
-[linear.md](linear.md) for setting it up and for example rules.
+[linear.md](linear.md) for setting it up and for example rules. This source is
+experimental: it has not been tested with a real workspace yet.
 
 ```yaml
   - id: linear
@@ -1096,8 +1097,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      # The commit of the gate you run. --cases is newer than v0.1.2.
-      - run: go install github.com/armanfatemi/inbound-gate/cmd/gate@FULL_COMMIT_SHA
+      # The version of the gate you run, v0.2.0 or later.
+      - run: go install github.com/armanfatemi/inbound-gate/cmd/gate@v0.2.0
       - run: gate test --config gate.yaml --cases gate-tests.yaml
 ```
 
