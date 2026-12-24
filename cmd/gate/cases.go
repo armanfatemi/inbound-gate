@@ -158,13 +158,22 @@ func parseCases(raw []byte) ([]testCase, []string) {
 	return f.Cases, problems
 }
 
-// emptyValues finds keys without a value. YAML decodes them like keys that
-// are not there, so "rule:" would check nothing.
+// emptyValues finds keys and list items without a value. YAML decodes them
+// as if they were not there, so "rule:" would check nothing, also when the
+// empty value comes from an alias.
 func emptyValues(n *yaml.Node) []string {
 	var problems []string
 	for i, child := range n.Content {
-		if n.Kind == yaml.MappingNode && i%2 == 1 && child.Kind == yaml.ScalarNode && (child.Tag == "!!null" || child.Value == "") {
+		val := child
+		if val.Kind == yaml.AliasNode {
+			val = val.Alias
+		}
+		null := val.Kind == yaml.ScalarNode && val.Tag == "!!null"
+		switch {
+		case n.Kind == yaml.MappingNode && i%2 == 1 && (null || (val.Kind == yaml.ScalarNode && val.Value == "")):
 			problems = append(problems, fmt.Sprintf("line %d: %q has no value", n.Content[i-1].Line, n.Content[i-1].Value))
+		case n.Kind == yaml.SequenceNode && null:
+			problems = append(problems, fmt.Sprintf("line %d: empty list item", child.Line))
 		}
 		problems = append(problems, emptyValues(child)...)
 	}
@@ -205,8 +214,14 @@ func (c *testCase) resolveHeaders(cfg *config.Config, root *os.Root) []string {
 			problems = append(problems, err.Error())
 		}
 	}
-	for k, v := range c.Headers.values {
-		c.header.Set(k, v)
+	names := map[string]string{} // as written, by canonical name
+	for _, k := range sortedKeys(c.Headers.values) {
+		name := http.CanonicalHeaderKey(k)
+		if other, ok := names[name]; ok {
+			problems = append(problems, fmt.Sprintf("headers: %q and %q are the same header", other, k))
+		}
+		names[name] = k
+		c.header.Set(k, c.Headers.values[k])
 	}
 	if c.Source == "" {
 		return append(problems, "source is required")
