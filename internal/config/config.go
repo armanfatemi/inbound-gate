@@ -180,6 +180,7 @@ type Source struct {
 	Unmapped              string     `yaml:"unmapped"`
 	GitHub                GitHub     `yaml:"github"`
 	Slack                 Slack      `yaml:"slack"`
+	GitLab                GitLab     `yaml:"gitlab"`
 	Linear                Linear     `yaml:"linear"`
 	SanitizeOverride      yaml.Node  `yaml:"sanitize"`
 	DeliverOverride       *struct {
@@ -199,7 +200,8 @@ type RateLimit struct {
 	Burst     int     `yaml:"burst"`
 }
 
-// Signature describes how a generic source signs its requests.
+// Signature describes how a generic source signs its requests. GitLab
+// sources use it to pick a scheme.
 type Signature struct {
 	Scheme          string   `yaml:"scheme"`
 	Header          string   `yaml:"header"`
@@ -411,7 +413,7 @@ func (c *Config) applyDefaults() {
 			src.RateLimit.Burst = 100
 		}
 		if src.Unmapped == "" {
-			if src.Kind == KindGitHub || src.Kind == KindSlack || src.Kind == KindLinear {
+			if src.Kind == KindGitHub || src.Kind == KindSlack || src.Kind == KindLinear || src.Kind == KindGitLab {
 				src.Unmapped = "drop"
 			} else {
 				src.Unmapped = "untrusted"
@@ -677,11 +679,11 @@ func LoopbackListen(addr string) bool {
 
 func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv func(string) string) {
 	switch src.Kind {
-	case KindGitHub, KindGeneric, KindSlack, KindLinear:
+	case KindGitHub, KindGeneric, KindSlack, KindLinear, KindGitLab:
 	case "":
-		errs.add("%s: kind is required (github, slack, linear or generic)", where)
+		errs.add("%s: kind is required (github, gitlab, slack, linear or generic)", where)
 	default:
-		errs.add("%s: unknown kind %q (github, slack, linear or generic)", where, src.Kind)
+		errs.add("%s: unknown kind %q (github, gitlab, slack, linear or generic)", where, src.Kind)
 	}
 
 	key, err := secret(getenv, src.SecretEnv, src.SecretFile)
@@ -768,6 +770,11 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 		}
 	} else if src.Slack.TrustedUsers != nil || src.Slack.TrustedBots != nil || src.Slack.TeamTrust != nil {
 		errs.add("%s: the slack block only applies to slack sources", where)
+	}
+	if src.Kind == KindGitLab {
+		resolveGitLab(errs, where, src)
+	} else if !src.GitLab.isZero() {
+		errs.add("%s: the gitlab block only applies to gitlab sources", where)
 	}
 	resolveLinear(errs, where, src, c.Storage.DedupeWindow.D())
 

@@ -74,6 +74,8 @@ func ForSource(src *config.Source) (Adapter, error) {
 		return newGeneric(src)
 	case config.KindSlack:
 		return newSlack(src), nil
+	case config.KindGitLab:
+		return newGitLab(src), nil
 	case config.KindLinear:
 		return newLinear(src), nil
 	}

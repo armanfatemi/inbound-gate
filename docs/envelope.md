@@ -57,17 +57,17 @@ the gate's contract with you. The JSON Schema is
 | `envelope_id` | Unique id for this envelope. Use it to deduplicate retries. |
 | `received_at` | When the gate received the webhook (RFC 3339, UTC). |
 | `source.id` | The source id from the gate's config. |
-| `source.kind` | Adapter used: `github`, `slack`, `linear` or `generic`. |
+| `source.kind` | Adapter used: `github`, `gitlab`, `slack`, `linear` or `generic`. |
 | `source.verified` | `true` when the sender's signature over the body was checked and matched. Always `false` from `gate check`, which reads the event from the Actions runner and has no signature to check. |
 | `source.auth` | Present only as `"token"`: the sender presented a shared token instead of a signature. `verified` is then `false`, because nothing shows that the body arrived unchanged. |
 | `source.delivery_id` | The provider's delivery id, when it sends one. |
 | `event.type` | Event type, for example `issues.opened` or `pull_request.synchronize`. |
-| `event.structural` | Provider-generated values, keyed by their path in the payload. `slack` and `linear` sources add a few values the gate works out from ids and content, listed in config.md ([Slack](config.md#slack-sources), [Linear](config.md#linear-sources)). Hidden characters are removed from them too. |
+| `event.structural` | Provider-generated values, keyed by their path in the payload. `slack`, `linear` and `gitlab` sources add a few values the gate works out from ids and content, listed in config.md ([Slack](config.md#slack-sources), [Linear](config.md#linear-sources), [GitLab](config.md#gitlab-sources)). Hidden characters are removed from them too. |
 | `event.modifications` | Present only when hidden characters were removed from a structural value: `{name, kind, count}` per value and kind. These count as hidden content in policy. |
 | `untrusted[].name` | Path of the field in the payload, for example `comment.body`. |
 | `untrusted[].author` | Who wrote it, and their trust level. |
 | `untrusted[].text` | The text after sanitizing. Empty when `redacted` is true. |
-| `untrusted[].original_sha256` | SHA-256 of the text before sanitizing. For `slack` sources, of the text after Slack's escaping is decoded and a block's pieces are joined (see [config.md](config.md#slack-sources)). For `promptContext` from `linear` sources, of the text after two of Linear's own tags are rewritten. |
+| `untrusted[].original_sha256` | SHA-256 of the text before sanitizing. For `slack` sources, of the text after Slack's escaping is decoded and a block's pieces are joined (see [config.md](config.md#slack-sources)). For `promptContext` from `linear` sources, of the text after two of Linear's own tags are rewritten. For the file lists of `gitlab` pushes, of the paths joined with newlines. |
 | `untrusted[].modifications` | What the sanitizer removed or changed, by kind and count. |
 | `untrusted[].truncated` | `true` when the text was cut to the configured length. |
 | `untrusted[].redacted` | `true` when a policy rule removed the text. |

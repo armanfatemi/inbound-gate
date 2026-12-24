@@ -1,6 +1,6 @@
 # Attack corpus configuration: the starter config (gate init) plus a rule for
-# outside pull requests, Slack and Linear sources and rules for their mentions
-# and agent sessions.
+# outside pull requests, Slack, Linear and GitLab sources and rules for their
+# mentions, agent sessions and issues.
 # Inbound Gate configuration.
 # Full reference: https://github.com/armanfatemi/inbound-gate/blob/main/docs/config.md
 #
@@ -32,6 +32,12 @@ sources:
     secret_env: SLACK_SIGNING_SECRET
     slack:
       team_trust: {T0HOME0001: member}
+  - id: gitlab
+    kind: gitlab
+    secret_env: GITLAB_SIGNING_TOKEN
+    signature: {scheme: standard-webhooks}
+    gitlab:
+      trusted_users: {101: member, 102: collaborator}
   - id: linear
     kind: linear
     secret_env: LINEAR_WEBHOOK_SECRET
@@ -69,6 +75,10 @@ policy:
 
     - name: slack-mentions
       when: event.type == "app_mention"
+      action: deliver
+
+    - name: gitlab-issues
+      when: source.kind == "gitlab" && event.type in ["issue.open", "issue.update", "note.issue"]
       action: deliver
 
     - name: linear-trusted-text      # everything but names is by someone trusted

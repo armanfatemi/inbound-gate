@@ -737,3 +737,41 @@ sources:` + strings.ReplaceAll(sources, ", previous_secret_env: PREV", previous)
 		}
 	}
 }
+
+// validate, test and send work for gitlab sources with either scheme.
+func TestGitLabCommands(t *testing.T) {
+	ag := newTestAgent(t)
+	dir := t.TempDir()
+	t.Setenv("GITLAB_SIGNING_TOKEN", "whsec_Z2l0bGFiLXNpZ25pbmcta2V5LTAxMjM0NTY3ODlhYmM=")
+	t.Setenv("GITLAB_SECRET_TOKEN", "a-secret-token")
+	t.Setenv("GATE_DELIVERY_SECRET", "dsec")
+	path := writeFile(t, dir, "g.yaml", `
+server: {listen: "127.0.0.1:0", admin_listen: "127.0.0.1:0"}
+storage: {path: `+filepath.Join(dir, "gate.db")+`}
+deliver: {url: "`+ag.srv.URL+`", secret_env: GATE_DELIVERY_SECRET}
+sources:
+  - {id: gitlab, kind: gitlab, secret_env: GITLAB_SIGNING_TOKEN, signature: {scheme: standard-webhooks}, gitlab: {trusted_users: {101: member}}}
+  - {id: old, kind: gitlab, secret_env: GITLAB_SECRET_TOKEN, signature: {scheme: token}}
+policy:
+  rules:
+    - {name: members, when: 'source.verified && trust_at_least(min_trust, "member")', action: deliver}
+`)
+	fixtures := "../../internal/adapter/testdata/gitlab/"
+	code, out, errOut := runCmd(t, "validate", "--config", path)
+	if code != 0 || strings.Count(out, "TOKEN ONLY") != 1 || !strings.Contains(out, "Warning:   old: scheme token does not cover the body") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	for source, want := range map[string]string{"gitlab": "deliver", "old": "quarantine"} {
+		if code, out, errOut := runCmd(t, "test", "--config", path, "--source", source, "--payload", fixtures+"confidential_issue.open.json", "--expect", want); code != 0 || !strings.Contains(out, "confidential_issue.open") {
+			t.Fatalf("%s: %d %q %q", source, code, out, errOut)
+		}
+	}
+	base, _, stop, _ := startServe(t, path)
+	defer stop()
+	for _, source := range []string{"gitlab", "old"} {
+		if code, out, errOut := runCmd(t, "send", "--config", path, "--url", base, "--source", source, "--payload", fixtures+"confidential_issue.open.json"); code != 0 || !strings.Contains(out, "202 Accepted") {
+			t.Fatalf("%s: %d %q %q", source, code, out, errOut)
+		}
+	}
+	waitFor(t, "delivery", func() bool { return ag.count() == 1 })
+}

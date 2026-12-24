@@ -155,7 +155,7 @@ text is always NFC-normalised. Every change is reported per field in
 ```yaml
 sources:
   - id: github                # URL path /in/github; lowercase letters, digits, - and _
-    kind: github              # github, slack, linear or generic
+    kind: github              # github, gitlab, slack, linear or generic
     secret_env: GITHUB_WEBHOOK_SECRET
     allow_ips: []             # optional CIDR allow-list
     rate_limit: {per_second: 20, burst: 100}
@@ -220,6 +220,171 @@ member, `COLLABORATOR` → collaborator, `CONTRIBUTOR` → contributor,
         - issue.milestone.number
     unmapped: drop              # drop (default for github) or untrusted
 ```
+
+### GitLab sources
+
+For project and group [webhooks](https://docs.gitlab.com/user/project/integrations/webhooks/)
+from gitlab.com or your own GitLab. See [gitlab.md](gitlab.md) for creating
+one.
+
+```yaml
+  - id: gitlab
+    kind: gitlab
+    secret_env: GITLAB_SIGNING_TOKEN
+    signature: {scheme: standard-webhooks}   # required: standard-webhooks or token
+    gitlab:
+      trusted_users:              # by numeric user id
+        1234: member
+      agent_users: [5678]         # the agent's own accounts
+    unmapped: drop                # drop (default for gitlab) or untrusted
+```
+
+**Signature.** You have to name the scheme; the gate never picks the weaker one
+or falls back to it.
+
+- `standard-webhooks` checks the signature made with the webhook's **signing
+  token** (GitLab 19.0 or later). `tolerance` is the only other key.
+- `token` compares the webhook's **secret token** (`X-Gitlab-Token`). It is
+  weaker: the envelope says `"verified": false` and `"auth": "token"`. See
+  [Token sources](#token-sources).
+
+**Delivery id.** The signed `webhook-id`, or `Idempotency-Key` (GitLab 17.4 or
+later) with `scheme: token`. Both stay the same when GitLab retries.
+`X-Gitlab-Event-UUID` is not used, because events that cause each other share
+it.
+
+**Event type.** Read from the body, because the `X-Gitlab-Event` header is not
+signed:
+
+| `event.type` | |
+|---|---|
+| `issue.open`, `.update`, `.close`, `.reopen` | Issues |
+| `work_item.<action>` | Tasks, incidents, epics and other work items, with the same actions |
+| `merge_request.open`, `.update`, `.close`, `.reopen`, `.merge`, `.approval`, `.approved`, `.unapproval`, `.unapproved` | Merge requests |
+| `note.issue`, `note.merge_request`, `note.commit`, `note.snippet`, `note.epic`, `note.other` | Comments, by what they are on. `object_attributes.action` is `create` or `update` |
+| `confidential_issue.<action>`, `confidential_work_item.<action>`, `confidential_note.<target>` | The same for confidential issues and work items, notes on them, and internal notes |
+| `push`, `tag_push` | |
+| `<object_kind>` or `<object_kind>.<action>` | Everything else, e.g. `pipeline`, `emoji.award`, `release.create`. Group member, project and subgroup events use GitLab's `event_name` |
+
+**Trust.** GitLab sends no role, so nobody is trusted until you say so.
+`trusted_users` is keyed on the numeric user id. Usernames are refused: people
+can change theirs, and someone else can then take the old one. An id that is
+not listed gives `external`; text whose author the event does not name gives
+`unknown`. A public or private project makes no difference.
+
+The person behind an event is often not the author of its text, so:
+
+- Text takes the trust of who **wrote** it (`author_id`), never of who
+  labelled, closed or merged it.
+- If someone else **edited** it, the lower trust of the two counts. The field's
+  `author` stays the original author.
+  - Notes: the editor is `updated_by_id`. GitLab's `user` is then still the
+    note's author, so do not rely on `user` for notes; use `actor.id`.
+  - Descriptions: the editor is `last_edited_by_id`.
+  - Titles and target branches: GitLab does not name the editor. The last
+    person who changed anything about the issue or merge request
+    (`updated_by_id`) counts as a possible one. So a trusted person's issue can
+    become `external` after an unlisted person or bot changes its labels; list
+    the accounts that do this.
+  - If the event does not say who edited a text, it is `unknown`.
+- GitLab only names the latest editor. Text that a stranger added before a
+  trusted author's own later edit counts as the author's. For issues and merge
+  requests, only the author and project members can edit.
+
+**Text** (`untrusted`):
+
+| Field | Author |
+|---|---|
+| `object_attributes.title`, `.description`, `.target_branch` (issue, work item, merge request) | The author and possible editors, as above |
+| `object_attributes.source_branch`, and `.source.path_with_namespace` when it is a fork | The merge request's author, who chose them |
+| `changes.title.previous`, `changes.description.previous`, `changes.target_branch.previous` | The author and whoever had edited before this event |
+| `object_attributes.note` | The note's author and editor |
+| `issue.*`, `merge_request.*` with the same names (on notes) | As for the issue or merge request itself |
+| `snippet.title`, `.description`, `.content`, `.file_name` (on notes) | The snippet's author; `unknown` once it has been changed, as GitLab does not name the editor |
+| `object_attributes.position.new_path`, `object_attributes.st_diff.*`, `commit.message` (on notes) | `unknown` |
+| `ref`, `message` (of a tag), `commits[n].message` | `unknown`: the pusher may be passing on others' work, and git authors are not verified |
+| `commits[n].added`, `.modified`, `.removed` | `unknown`. One field per list, one path per line |
+
+`changes.*.current` is left out when it repeats the current text, and so is the
+copy of a note that GitLab sends as `description`.
+
+**Structural values**, where the event has them. All events: `object_kind`,
+`event_type`, `event_name`, `project_id`, `project.id`,
+`project.path_with_namespace`, `project.web_url`, `project.visibility_level`,
+`user.id`, `user.username`, `user_id`, `user_username`,
+`object_attributes.id`, `object_attributes.action`. Then:
+
+- Issues, work items and merge requests, under `object_attributes.` (and under
+  `issue.` or `merge_request.` on notes): `iid`, `state`, `type`, `url`,
+  `author_id`, `updated_by_id`, `last_edited_by_id`, `assignee_ids`,
+  `milestone_id`, `confidential`, `severity`, `health_status`, `weight`,
+  `discussion_locked` and the timestamps; for merge requests also `draft`,
+  `source_project_id`, `target_project_id`, `target_branch_protected`,
+  `last_commit.id`, `oldrev`, `merge_commit_sha`, `squash_commit_sha`,
+  `merge_status`, `detailed_merge_status`, `merge_user_id`, `reviewer_ids`,
+  `blocking_discussions_resolved`, `first_contribution`, `system`,
+  `system_action`, `head_pipeline_id` and the file and line counts.
+- `labels`, `changes.labels.previous`, `changes.labels.current`,
+  `issue.labels`, `merge_request.labels`: label names. Creating a label takes
+  at least the Planner role (Reporter before GitLab 17.7), so they are treated
+  like GitHub's.
+- `assignees` and `reviewers`: usernames. Use the `_ids` lists in rules.
+- Notes, under `object_attributes.`: `noteable_type`, `noteable_id`,
+  `author_id`, `updated_by_id`, `internal`, `system`, `discussion_id`,
+  `commit_id`, `line_code`, `type`, `url`, `resolved_by_id` and the lines and
+  commits of `position`; `commit.id`, `commit.url`; `snippet.id`,
+  `snippet.author_id`, `snippet.url`.
+- Pushes: `before`, `after`, `checkout_sha`, `ref_protected`,
+  `total_commits_count`, `commits.id`, `commits.url`.
+
+A value that does not have the form GitLab documents is treated as unmapped.
+The gate adds:
+
+| Value | |
+|---|---|
+| `actor.id` | The user whose action caused the event: for an edited note, the editor. Missing when GitLab does not name them. |
+| `actor.is_agent` | `actor.id` is in `agent_users`. Always present. |
+| `confidential` | The issue, work item or note is confidential or internal. Always present. |
+| `changes.fields` | Names of what changed, e.g. `["labels", "updated_at"]`. Always present for issues, work items and merge requests. |
+
+An agent that comments where it also listens would trigger itself. Drop its own
+actions first:
+
+```yaml
+    - name: own-actions
+      when: source.kind == "gitlab" && event.structural["actor.is_agent"] == true
+      action: drop
+```
+
+More examples:
+
+```yaml
+when: event.type == "issue.update" && "labels" in event.structural["changes.fields"] && "agent" in event.structural["changes.labels.current"]
+when: event.type == "merge_request.open" && event.structural["object_attributes.source_project_id"] == event.structural["object_attributes.target_project_id"]   # not from a fork
+when: event.type == "push" && fields.exists(f, f.name == "ref" && f.text == "refs/heads/main")
+```
+
+A rule that reads a missing key quarantines the event, so test for it first, as
+the first example does. `sender` is empty for
+GitLab; use `event.structural["actor.id"]`.
+
+**Left out** with `unmapped: drop`: display names, email addresses, project and
+label descriptions, the default branch, commit authors, the text of a merge
+request's last commit, merge messages and approval rule names. **Other event
+types** keep only the values listed under "All events", without text. Set
+`unmapped: untrusted` to get the rest as text by an unknown author.
+
+**Service Desk.** GitLab's Support Bot is the author of issues and notes that
+arrive by email. Do not put it in `trusted_users`: the words are the
+customer's.
+
+**Replays with `scheme: token`.** Two events with the same body count as one
+within `storage.dedupe_window`. For example, a tag that is pushed, deleted and
+pushed again at the same commit is seen once. Signed sources do not have this
+limit.
+
+**Not supported:** custom webhook templates, unless they keep GitLab's own keys.
+System hooks have not been tested.
 
 ### Slack sources
 
@@ -447,7 +612,8 @@ secret token. `signature.scheme` picks how requests are checked:
 | `token` | A static secret in a header. **Weaker**; see [Token sources](#token-sources). | `header` (required), `prefix` |
 
 A setting that contradicts the scheme is a config error. Ready-made settings
-for some providers are [below](#settings-for-common-providers).
+for some providers are [below](#settings-for-common-providers). GitLab has its own
+[source kind](#gitlab-sources).
 
 ```yaml
   - id: helpdesk
@@ -550,7 +716,8 @@ Add these lines to a source with `kind: generic` and a `secret_env`. They come
 from the provider's documentation, linked in the first column (read in
 December 2026), and have not been tried against the live services. Fields not
 listed under `fields` arrive as untrusted text with an unknown author, so map
-the ones your policy or agent relies on.
+the ones your policy or agent relies on. For GitLab, `kind: gitlab` does this for
+you; see [GitLab sources](#gitlab-sources).
 
 <!-- provider-table -->
 | Provider | `signature` | `event_type` | `delivery_id` |

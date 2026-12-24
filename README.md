@@ -123,6 +123,9 @@ source.
   HMAC-signed JSON webhooks, mapped with JSON paths, with presets for Standard
   Webhooks (OpenAI, GitLab, Svix) and Stripe, and
   [settings for other providers](docs/config.md#settings-for-common-providers).
+- **GitLab adapter** for issues, merge requests, comments and pushes on
+  gitlab.com or your own server, with signing tokens or secret tokens and trust
+  you assign to user ids. See [gitlab.md](docs/gitlab.md).
 - **Slack adapter** for the Events API: messages, mentions, edits, files and
   link previews, with trust you assign to member, app and workspace ids. See
   [slack.md](docs/slack.md).
@@ -161,6 +164,7 @@ source.
 
 - [Quickstart](docs/quickstart.md)
 - [Configuration reference](docs/config.md)
+- [GitLab](docs/gitlab.md): creating the webhook and what the agent receives
 - [Slack](docs/slack.md): creating the app and what the agent receives
 - [Linear](docs/linear.md): agent sessions and other webhooks, with example rules
 - [GitHub Actions](docs/github-actions.md): gating an agent that runs in a workflow
