@@ -1,0 +1,71 @@
+name: Inbound Gate
+description: Check the event that started this run (issue, comment, pull request) before an AI agent reads it.
+author: armanfatemi
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  config:
+    description: >-
+      Gate config file, relative to the workspace. It must come from a trusted
+      checkout, never from a pull request's head. Empty uses the built-in
+      policy: hold hidden content, deliver only text by collaborators or
+      higher, hold everything else.
+    default: ""
+  source:
+    description: Id of the github source to use, if the config has more than one.
+    default: ""
+  version:
+    description: >-
+      Which gate to run. A release such as v0.2.0 is downloaded and checked
+      against its checksums; "source" builds the action's own checkout with
+      Go; "auto" uses the release when the action is referenced by that
+      release's tag, and builds from source otherwise.
+    default: auto
+  fail-on-hold:
+    description: Set to true to fail the step whenever the event is not delivered (held or dropped).
+    default: "false"
+  event-name:
+    description: For testing. Event name to use instead of the one that started the run.
+    default: ""
+  event-path:
+    description: For testing. Payload file to use instead of the one that started the run.
+    default: ""
+
+outputs:
+  deliver:
+    description: '"true" only when the policy delivers the event. "false" when held, dropped or on any error.'
+    value: ${{ steps.check.outputs.deliver || 'false' }}
+  action:
+    description: deliver, quarantine, drop or error.
+    value: ${{ steps.check.outputs.action || 'error' }}
+  rule:
+    description: Name of the policy rule that decided.
+    value: ${{ steps.check.outputs.rule }}
+  reason:
+    description: The rule's reason, on one line.
+    value: ${{ steps.check.outputs.reason }}
+  min-trust:
+    description: Lowest trust among the authors, or unknown.
+    value: ${{ steps.check.outputs.min-trust || 'unknown' }}
+  envelope-path:
+    description: File with the envelope. Also set for held and dropped events; empty on error.
+    value: ${{ steps.check.outputs.envelope-path }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      # Values reach the script through the environment only. Never put an
+      # expression in a run line: it would be pasted into the script.
+      env:
+        GATE_ACTION_REF: ${{ github.action_ref }}
+        GATE_INPUT_CONFIG: ${{ inputs.config }}
+        GATE_INPUT_SOURCE: ${{ inputs.source }}
+        GATE_INPUT_VERSION: ${{ inputs.version }}
+        GATE_INPUT_FAIL_ON_HOLD: ${{ inputs.fail-on-hold }}
+        GATE_INPUT_EVENT_NAME: ${{ inputs.event-name }}
+        GATE_INPUT_EVENT_PATH: ${{ inputs.event-path }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action.sh"
