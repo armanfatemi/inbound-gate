@@ -202,7 +202,7 @@ func TestNewScannersAreLinear(t *testing.T) {
 		"footnotes": "[^a]: x\n", "footnote uses": "[^", "open labels": "[a\n", "open titles": "[a]: b \"\n", "mixed titles": "[a]: b \"\n[a]: b '\n[a]: b (\n",
 		"link tails": "](", "brackets": "[", "images": "![", "tail titles": "[](x \"\n", "nested parens": "[](((", "backticks": "` `` ``` ", "unclosed fences": "```a b\n\n", "tildes": "~~~\n\n",
 		"quotes": "> ", "lists": "- ", "quoted definitions": "> [a]:\n", "blank lines": "\n \n", "pictures": "<picture>a\n", "closed pictures": "<picture>a</picture>",
-		"video no close": "<video></", "attributes": "<a title=x ", "tags with words": "<a b c>", "anchors": "<a href=x>", "entities": "&#8203;", "ampersands": "&",
+		"video no close": "<video></", "pictures in paragraphs": "<picture>\n\n</x>", "dialogs in paragraphs": "<dialog>a\n\n", "attributes": "<a title=x ", "tags with words": "<a b c>", "anchors": "<a href=x>", "entities": "&#8203;", "ampersands": "&",
 		"css comments": "<p style='" + strings.Repeat("/**/", 5000) + "'>", "braille": "\u2800", "zwnj": "ی\u200c", "marks": "א\u200f", "php": "<?php ", "angle": "<",
 		"flags": "\U0001F3F4\U000E0067", "combining": "\u0301",
 	}

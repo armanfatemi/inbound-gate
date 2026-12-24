@@ -190,6 +190,7 @@ func removeElements(s string, code []span, c counts) string {
 	skip, depth := "", 0 // element whose content is being removed
 	in := regionIndex{spans: code}
 	fallback, fallbackEnd := "", 0 // open fallback element and where it ends at the latest
+	lastEnd := map[string]int{}    // by element name: found once, so many unclosed elements stay cheap
 	for {
 		tt := z.Next()
 		start := pos
@@ -272,7 +273,12 @@ func removeElements(s string, code []span, c counts) string {
 				continue
 			}
 			if fallbackElements[name] && fallback == "" && tt == html.StartTagToken && !visible && (name != "dialog" || !hasAttrKey(attrs, "open")) {
-				fallback, fallbackEnd = name, fallbackLimit(s, pos, name)
+				last, ok := lastEnd[name]
+				if !ok {
+					last = lastEndTag(s, name)
+					lastEnd[name] = last
+				}
+				fallback, fallbackEnd = name, fallbackLimit(s, pos, last >= pos)
 			}
 			kept, stripped := stripActiveAttrs(attrs)
 			c.add(KindActiveHTML, stripped)
@@ -300,8 +306,8 @@ func removeElements(s string, code []span, c counts) string {
 // fallbackLimit returns where the content of a fallback element that opens
 // before pos ends at the latest: at its last end tag or, without one, at
 // the next blank line, where a renderer closes it.
-func fallbackLimit(s string, pos int, name string) int {
-	if closesLater(s, pos, name) {
+func fallbackLimit(s string, pos int, closed bool) int {
+	if closed {
 		return len(s)
 	}
 	for i := pos; i < len(s); {
@@ -317,16 +323,15 @@ func fallbackLimit(s string, pos int, name string) int {
 	return len(s)
 }
 
-// closesLater reports whether "</name" follows pos.
-func closesLater(s string, pos int, name string) bool {
-	for i := pos; ; {
-		k := strings.Index(s[i:], "</")
-		if k < 0 {
-			return false
+// lastEndTag returns the offset of the last "</name" in s, or -1.
+func lastEndTag(s, name string) int {
+	for i := len(s); ; {
+		i = strings.LastIndex(s[:i], "</")
+		if i < 0 {
+			return -1
 		}
-		i += k + 2
-		if len(s)-i >= len(name) && strings.EqualFold(s[i:i+len(name)], name) {
-			return true
+		if rest := s[i+2:]; len(rest) >= len(name) && strings.EqualFold(rest[:len(name)], name) {
+			return i
 		}
 	}
 }
