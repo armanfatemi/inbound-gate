@@ -1,0 +1,57 @@
+{
+  "object_kind": "pipeline",
+  "object_attributes": {
+    "id": 31,
+    "iid": 3,
+    "name": "Pipeline for branch: main",
+    "ref": "main",
+    "tag": false,
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "before_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": "push",
+    "status": "failed",
+    "detailed_status": "failed",
+    "stages": [
+      "build",
+      "test"
+    ],
+    "created_at": "2026-11-02T09:00:00.000Z",
+    "finished_at": "2026-11-02T10:30:00.000Z",
+    "duration": 63,
+    "variables": [],
+    "url": "https://gitlab.example.com/acme/app/-/pipelines/31"
+  },
+  "user": {
+    "id": 101,
+    "name": "Alice Example",
+    "username": "alice",
+    "avatar_url": null,
+    "email": "[REDACTED]"
+  },
+  "project": {
+    "id": 15,
+    "name": "App",
+    "description": "The app",
+    "web_url": "https://gitlab.example.com/acme/app",
+    "avatar_url": null,
+    "git_ssh_url": "git@gitlab.example.com:acme/app.git",
+    "git_http_url": "https://gitlab.example.com/acme/app.git",
+    "namespace": "Acme",
+    "visibility_level": 20,
+    "path_with_namespace": "acme/app",
+    "default_branch": "main",
+    "ci_config_path": null
+  },
+  "commit": {
+    "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "message": "Redirect after sign-in\n",
+    "title": "Redirect after sign-in",
+    "timestamp": "2026-11-02T09:55:00+00:00",
+    "url": "https://gitlab.example.com/acme/app/-/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "author": {
+      "name": "Alice Example",
+      "email": "alice@example.com"
+    }
+  },
+  "builds": []
+}

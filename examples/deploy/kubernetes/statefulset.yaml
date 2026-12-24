@@ -1,0 +1,81 @@
+# One replica, always: the state is one SQLite file. A StatefulSet never runs
+# the old and the new pod at once, and keeps the volume when it is deleted.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gate
+  labels: {app.kubernetes.io/name: inbound-gate}
+spec:
+  replicas: 1
+  serviceName: gate
+  selector:
+    matchLabels: {app.kubernetes.io/name: inbound-gate}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: inbound-gate}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30   # let a delivery in progress finish
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532                    # makes the volumes readable, and the database writable
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gate
+          # 0.1.0 runs this config but cannot reload it; see docs/deploy.md.
+          image: ghcr.io/armanfatemi/inbound-gate:0.1.0
+          ports:
+            - {name: webhooks, containerPort: 8080}
+            - {name: admin, containerPort: 9090}
+          env:
+            - name: GATE_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: gate-admin, key: token}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          # /healthz answers 200 when the database can be reached, 503 if not.
+          readinessProbe:
+            httpGet: {path: /healthz, port: webhooks}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: webhooks}
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6           # two minutes; a restart rarely cures a slow disk
+          startupProbe:                   # an upgrade may change a large database first
+            httpGet: {path: /healthz, port: webhooks}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            # Whole directories. With subPath the pod would never see a change.
+            - {name: config, mountPath: /etc/gate, readOnly: true}
+            - {name: secrets, mountPath: /run/gate-secrets, readOnly: true}
+            - {name: data, mountPath: /var/lib/gate}
+            - {name: tmp, mountPath: /tmp}   # SQLite may need room for temporary files
+      volumes:
+        - name: config
+          configMap: {name: gate-config}
+        - name: secrets
+          secret: {secretName: gate-secrets, defaultMode: 0440}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        # Block storage, not NFS or another network file system: SQLite's WAL
+        # mode needs shared memory and working locks.
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 5Gi}

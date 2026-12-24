@@ -57,18 +57,18 @@ the gate's contract with you. The JSON Schema is
 | `envelope_id` | Unique id for this envelope. Use it to deduplicate retries. |
 | `received_at` | When the gate received the webhook (RFC 3339, UTC). |
 | `source.id` | The source id from the gate's config. |
-| `source.kind` | Adapter used: `github`, `slack` or `generic`. |
+| `source.kind` | Adapter used: `github`, `gitlab`, `slack`, `linear` or `generic`. |
 | `source.verified` | `true` when the sender's signature over the body was checked and matched. Always `false` from `gate check`, which reads the event from the Actions runner and has no signature to check. |
 | `source.auth` | Present only as `"token"`: the sender presented a shared token instead of a signature. `verified` is then `false`, because nothing shows that the body arrived unchanged. |
 | `source.delivery_id` | The provider's delivery id, when it sends one. |
 | `event.type` | Event type, for example `issues.opened` or `pull_request.synchronize`. |
-| `event.structural` | Provider-generated values, keyed by their path in the payload. `slack` sources add a few booleans the gate works out from ids and content, listed in [config.md](config.md#slack-sources). Hidden characters are removed from them too. |
+| `event.structural` | Provider-generated values, keyed by their path in the payload. `slack`, `linear` and `gitlab` sources add a few values the gate works out from ids and content, listed in config.md ([Slack](config.md#slack-sources), [Linear](config.md#linear-sources), [GitLab](config.md#gitlab-sources)). Hidden characters are removed from them too. |
 | `event.modifications` | Present only when hidden characters were removed from a structural value: `{name, kind, count}` per value and kind. These count as hidden content in policy. |
 | `untrusted[].name` | Path of the field in the payload, for example `comment.body`. |
 | `untrusted[].author` | Who wrote it, and their trust level. |
 | `untrusted[].text` | The text after sanitizing. Empty when `redacted` is true. |
-| `untrusted[].original_sha256` | SHA-256 of the text before sanitizing. For `slack` sources, of the text after Slack's escaping is decoded and a block's pieces are joined (see [config.md](config.md#slack-sources)). |
-| `untrusted[].modifications` | What the sanitizer removed or changed, by kind and count. |
+| `untrusted[].original_sha256` | SHA-256 of the text before sanitizing. For `slack` sources, of the text after Slack's escaping is decoded and a block's pieces are joined (see [config.md](config.md#slack-sources)). For `promptContext` from `linear` sources, of the text after two of Linear's own tags are rewritten. For the file lists of `gitlab` pushes, of the paths joined with newlines. |
+| `untrusted[].modifications` | What the sanitizer removed or changed, by kind and count. Kinds ending in `_found` are signals: the text was kept as written. |
 | `untrusted[].truncated` | `true` when the text was cut to the configured length. |
 | `untrusted[].redacted` | `true` when a policy rule removed the text. |
 | `detectors` | Signals from optional detector plug-ins. Informational. |
@@ -89,24 +89,30 @@ them for named accounts. Anything the gate cannot place is `unknown`.
 |---|---|
 | `invalid_utf8_replaced` | Invalid UTF-8 bytes were replaced with U+FFFD. |
 | `unicode_normalized` | Text was rewritten to Unicode NFC. |
-| `invisible_chars_removed` | Zero-width and other invisible format characters. |
-| `bidi_controls_removed` | Bidirectional override and isolate characters. |
-| `tag_chars_removed` | Unicode tag characters (U+E0000 block), used to smuggle hidden ASCII. |
-| `variation_selectors_removed` | Variation selectors, used to smuggle hidden bytes. |
+| `invisible_chars_removed` | Zero-width and other invisible format characters. Kept where spelling needs one: joiners in Persian, Arabic and Indic scripts, word breaks in Khmer, Thai and similar, Braille spaces. |
+| `bidi_controls_removed` | Bidirectional override and isolate characters, and direction marks outside right-to-left text. |
+| `tag_chars_removed` | Unicode tag characters (U+E0000 block), used to smuggle hidden ASCII, also when written as HTML character references. The flags of England, Scotland and Wales are kept. |
+| `variation_selectors_removed` | Variation selectors, used to smuggle hidden bytes. One after an emoji, CJK ideograph or Mongolian letter is kept. |
 | `control_chars_removed` | C0 and C1 control characters other than tab, newline and carriage return; line and paragraph separators become newlines. |
 | `html_comments_removed` | `<!-- … -->` comments. |
-| `hidden_html_removed` | Elements hidden with `hidden`, `display:none` and similar. |
+| `hidden_html_removed` | Elements hidden with `hidden`, `display:none` and similar styles, text inside `<picture>`, `<video>` and other elements that do not show it, and `aria-label` and similar attributes. |
 | `active_html_removed` | `<script>`, `<style>`, `<iframe>` and similar elements. |
-| `markdown_hidden_removed` | Markdown comments and unused reference definitions. |
-| `link_titles_removed` | Hover titles on links and images. |
+| `markdown_hidden_removed` | Markdown comments, reference definitions and footnotes that nothing refers to, and repeated definitions. |
+| `link_titles_removed` | Hover titles on links and images, and `title` attributes of HTML elements. |
 | `empty_links_removed` | Links with no visible text. |
 | `image_alt_removed` | Image alt text (off by default). |
 | `links_defanged` | Link targets replaced (off by default). |
 | `links_removed` | Links replaced by their text (off by default). |
 | `images_removed` | Images removed (off by default). |
-| `role_tokens_removed` | Chat-template and role tokens such as `<|im_start|>` and `[INST]`. |
+| `role_tokens_removed` | Chat-template and role tokens such as `<|im_start|>`, `<|turn>` and `[INST]`. |
 | `angle_brackets_escaped` | Input kept reassembling hidden constructs after 8 cleaning rounds, so every `<` and `>` was replaced with `‹` and `›`. Treat as hostile. |
 | `truncated` | Characters cut beyond the length limit (count is characters removed). |
+| `unrendered_text_found` | Signal, nothing removed: words inside an HTML tag (`<approve this change>`) or after a code fence's language. GitHub does not show them; plain text does. Also an attribute value with spaces where HTML has none (`<p lang="approve this">`). |
+| `link_text_mismatch_found` | Signal, nothing removed: a link whose text is a web address on a different host from its target. |
+
+The two signals do not count as `hidden_content` in policy, because ordinary text
+such as `<your token here>`, `a <b and c> d` or a mail gateway's rewritten link has
+the same form. [config.md](config.md#sanitize) shows a rule that acts on them.
 
 ## Verifying the signature
 

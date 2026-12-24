@@ -209,7 +209,7 @@ func TestRetryThenFail(t *testing.T) {
 }
 
 func TestRejectedAndDuplicateAreMetadataOnly(t *testing.T) {
-	r := newRecorder(t, Options{StoreContent: true, Sources: []string{"github"}})
+	r := newRecorder(t, Options{StoreContent: true, Known: func(id string) bool { return id == "github" }})
 	write(t, r,
 		audit.Record{Time: t0, Stage: audit.StageRejected, Source: "github", HTTPStatus: 401, Reason: "authentication failed: signature does not match", RemoteIP: "203.0.113.9", BodyBytes: 77},
 		audit.Record{Time: t0, Stage: audit.StageRejected, Source: "evil<script>" + strings.Repeat("x", 500), HTTPStatus: 404, Reason: "unknown source"},
@@ -537,5 +537,21 @@ func TestHandshakeIsNotAnEvent(t *testing.T) {
 	r.Add(audit.Record{Stage: audit.StageHandshake, Source: "slack"})
 	if len(r.in) != 0 || r.Dropped() != 0 {
 		t.Fatal("handshake was recorded")
+	}
+}
+
+// The error of a rule can quote the value it failed on. The quarantine cuts
+// that when the event expires, and so must the history.
+func TestExpiredEventLosesQuotedText(t *testing.T) {
+	r := newRecorder(t, Options{StoreContent: true})
+	held := decided("env_X", "quarantine", t0)
+	held.Reason = "policy error: no such key: quoted words"
+	write(t, r, held, audit.Record{Time: t0.Add(time.Hour), Stage: audit.StageExpired, Source: "github", EnvelopeID: "env_X", Reason: "held longer than quarantine.retention"})
+	b, err := json.Marshal(get(t, r, "env_X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "quoted words") || !strings.Contains(string(b), `"policy error"`) {
+		t.Fatalf("%s", b)
 	}
 }

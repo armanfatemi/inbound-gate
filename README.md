@@ -123,10 +123,18 @@ source.
   HMAC-signed JSON webhooks, mapped with JSON paths, with presets for Standard
   Webhooks (OpenAI, GitLab, Svix) and Stripe, and
   [settings for other providers](docs/config.md#settings-for-common-providers).
+- **GitLab adapter** for issues, merge requests, comments and pushes on
+  gitlab.com or your own server, with signing tokens or secret tokens and trust
+  you assign to user ids. See [gitlab.md](docs/gitlab.md).
 - **Slack adapter** for the Events API: messages, mentions, edits, files and
   link previews, with trust you assign to member, app and workspace ids. See
   [slack.md](docs/slack.md).
+- **Linear adapter** for agent sessions, issues, comments and projects, with
+  trust you assign to user and workspace ids. See [linear.md](docs/linear.md).
 - **Secret rotation** without downtime for every source.
+- **Config reload** without a restart, on `SIGHUP` or through the admin API. A
+  config with a mistake is refused whole and the running one stays in use. See
+  [config.md](docs/config.md#reloading).
 - **Sanitizer** for HTML comments and hidden elements, invisible,
   bidirectional and tag characters, chat-template tokens, hidden Markdown, and
   optional link defanging. Every change is reported per field.
@@ -153,13 +161,21 @@ source.
 - **Audit log** of every decision as JSON lines, without payload text by
   default, plus Prometheus metrics.
 - **Deterministic**: the same payload and config always give the same
-  decision. `gate test --expect` makes policy changes testable in CI.
+  decision, as long as any detectors do.
+- **Tests for your config**: list payloads and the decisions they must get in a
+  file, and `gate test --cases` fails in CI when a change to the policy, the
+  trust or the sanitizer, or a gate upgrade, alters one. See
+  [config.md](docs/config.md#testing-a-config).
 
 ## Documentation
 
 - [Quickstart](docs/quickstart.md)
 - [Configuration reference](docs/config.md)
+- [Deploying](docs/deploy.md): Docker Compose with TLS, Kubernetes, systemd,
+  alert rules, backups and upgrades
+- [GitLab](docs/gitlab.md): creating the webhook and what the agent receives
 - [Slack](docs/slack.md): creating the app and what the agent receives
+- [Linear](docs/linear.md): agent sessions and other webhooks, with example rules
 - [GitHub Actions](docs/github-actions.md): gating an agent that runs in a workflow
 - [Web UI](docs/ui.md): enabling it, security, and adding a page
 - [Envelope contract](docs/envelope.md) and its [JSON Schema](envelope/schema.json)
@@ -169,6 +185,7 @@ source.
   [GitHub issue agent](examples/github-issue-agent),
   [GitHub Actions workflow](examples/github-actions),
   [regex detector](examples/detector-regex),
+  [deployment files](examples/deploy),
   [attack corpus](testdata/attacks)
 
 ## Commands
@@ -177,7 +194,7 @@ source.
 |---|---|
 | `gate serve` | Run the gate. |
 | `gate validate` | Check a config and print its routes and rules. |
-| `gate test` | Run a payload through the gate without side effects. |
+| `gate test` | Run one payload, or a file of test cases, through the gate without storing or delivering anything. |
 | `gate check` | Decide on the event of a GitHub Actions run, without a server. |
 | `gate quarantine list\|show\|release\|drop` | Work with held events, by id or by filter. |
 | `gate send` | Sign a payload as a source would and post it, for local testing. |

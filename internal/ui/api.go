@@ -60,7 +60,7 @@ func (s *Server) serverError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
-	cfg := s.opts.Config
+	cfg := s.opts.Config()
 	auth := "none"
 	if s.token != "" {
 		auth = "token"

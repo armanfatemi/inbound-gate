@@ -1,5 +1,6 @@
 # Attack corpus configuration: the starter config (gate init) plus a rule for
-# outside pull requests, a Slack source and a rule for its mentions.
+# outside pull requests, Slack, Linear and GitLab sources and rules for their
+# mentions, agent sessions and issues.
 # Inbound Gate configuration.
 # Full reference: https://github.com/armanfatemi/inbound-gate/blob/main/docs/config.md
 #
@@ -31,6 +32,19 @@ sources:
     secret_env: SLACK_SIGNING_SECRET
     slack:
       team_trust: {T0HOME0001: member}
+  - id: gitlab
+    kind: gitlab
+    secret_env: GITLAB_SIGNING_TOKEN
+    signature: {scheme: standard-webhooks}
+    gitlab:
+      trusted_users: {101: member, 102: collaborator}
+  - id: linear
+    kind: linear
+    secret_env: LINEAR_WEBHOOK_SECRET
+    linear:
+      trusted_users: {a11ce000-1111-4111-8111-111111111111: member}
+      workspace_trust: {0a0a0a0a-1111-4111-8111-111111111111: collaborator}
+      own_app: [a9e47000-1111-4111-8111-111111111111]
 
 # Rules run in order; the first match decides. Anything no rule matches is
 # held in quarantine, where you can release it with `gate quarantine`.
@@ -61,4 +75,18 @@ policy:
 
     - name: slack-mentions
       when: event.type == "app_mention"
+      action: deliver
+
+    - name: gitlab-issues
+      when: source.kind == "gitlab" && event.type in ["issue.open", "issue.update", "note.issue"]
+      action: deliver
+
+    - name: linear-trusted-text      # everything but names is by someone trusted
+      when: >-
+        source.kind == "linear" && fields.exists(f, !f.name.endsWith(".name")) &&
+        fields.filter(f, !f.name.endsWith(".name")).all(f, trust_at_least(f.trust, "collaborator"))
+      action: deliver
+
+    - name: linear-sessions
+      when: event.type.startsWith("agent_session.")
       action: deliver

@@ -22,7 +22,16 @@ type Metrics struct {
 	Outbox    prometheus.Gauge         // envelopes waiting for delivery
 	Detector  *prometheus.HistogramVec // detector latency by detector
 	Notify    *prometheus.CounterVec   // quarantine alerts by target and result
+	Reloads   *prometheus.CounterVec   // config reloads by result
+	Loaded    prometheus.Gauge         // when the config was last loaded without problems
 }
+
+// Results of a config reload.
+const (
+	ReloadSuccess   = "success"
+	ReloadUnchanged = "unchanged"
+	ReloadFailed    = "failed"
+)
 
 // NewMetrics registers the gate's metrics.
 func NewMetrics() *Metrics {
@@ -65,8 +74,19 @@ func NewMetrics() *Metrics {
 			Name: "gate_notifications_total",
 			Help: "Quarantine alert messages by target and result (sent, retry, failed).",
 		}, []string{"target", "result"}),
+		Reloads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gate_config_reloads_total",
+			Help: "Config reloads by result (success, unchanged, or failed, which leaves the running config in use).",
+		}, []string{"result"}),
+		Loaded: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gate_config_last_load_success_timestamp_seconds",
+			Help: "When the config was last loaded without problems, at start-up or by a reload, as a Unix time.",
+		}),
 	}
-	r.MustRegister(m.Requests, m.Decisions, m.Latency, m.Delivery, m.ByDest, m.Outbox, m.Detector, m.Notify)
+	for _, r := range []string{ReloadSuccess, ReloadUnchanged, ReloadFailed} {
+		m.Reloads.WithLabelValues(r) // so that the first failure is an increase
+	}
+	r.MustRegister(m.Requests, m.Decisions, m.Latency, m.Delivery, m.ByDest, m.Outbox, m.Detector, m.Notify, m.Reloads, m.Loaded)
 	return m
 }
 

@@ -28,12 +28,12 @@ type attackCase struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	Pattern     string          `json:"pattern"`
-	Source      string          `json:"source"` // "" = github, or "slack"
+	Source      string          `json:"source"` // "" = github, or "slack", "linear" or "gitlab"
 	Event       string          `json:"event"`
 	Payload     json.RawMessage `json:"payload"`
 	Raw         string          `json:"raw"`
 	PadBodyTo   int             `json:"pad_body_to"`
-	Signature   string          `json:"signature"` // "" = valid, "tampered" = signed then altered
+	Signature   string          `json:"signature"` // "" = valid, "tampered" = signed then altered, "token" = GitLab's secret token only
 	Replay      bool            `json:"replay"`
 	Expect      struct {
 		Status           int                          `json:"status"`
@@ -127,7 +127,7 @@ func TestAttackCorpus(t *testing.T) {
 	}
 	dbPath := filepath.Join(t.TempDir(), "gate.db")
 	yaml := strings.NewReplacer("http://localhost:3000/events", agentSrv.URL, "path: gate.db", "path: "+dbPath).Replace(string(raw))
-	env := map[string]string{"GITHUB_WEBHOOK_SECRET": corpusWebhookSecret, "SLACK_SIGNING_SECRET": corpusWebhookSecret, "GATE_DELIVERY_SECRET": corpusDeliverySecret}
+	env := map[string]string{"GITHUB_WEBHOOK_SECRET": corpusWebhookSecret, "SLACK_SIGNING_SECRET": corpusWebhookSecret, "LINEAR_WEBHOOK_SECRET": corpusWebhookSecret, "GITLAB_SIGNING_TOKEN": glSigning, "GATE_DELIVERY_SECRET": corpusDeliverySecret}
 	cfg, err := config.Parse([]byte(yaml), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestAttackCorpus(t *testing.T) {
 	}
 	srv := httptest.NewServer(g.Handler())
 	defer srv.Close()
-	d := &deliver.Deliverer{Store: st, Keys: cfg.Deliver.Keys, MaxAttempts: 1, Audit: audit.New(false)}
+	d := &deliver.Deliverer{Store: st, Settings: func() deliver.Settings { return deliver.Settings{Keys: cfg.Deliver.Keys, MaxAttempts: 1} }, Audit: audit.New(false)}
 
 	for _, c := range loadCorpus(t) {
 		t.Run(c.Name, func(t *testing.T) {
@@ -165,6 +165,20 @@ func TestAttackCorpus(t *testing.T) {
 				if c.Source == "slack" {
 					source = "slack"
 					headers = slackHeaders(corpusWebhookSecret, body, time.Now().Add(time.Duration(attempt)*time.Second))
+				}
+				if c.Source == "gitlab" {
+					source = "gitlab"
+					headers = gitlabHeaders(glKey, "corpus-"+c.Name, body, time.Now().Add(time.Duration(attempt)*time.Second))
+					if c.Signature == "token" {
+						delete(headers, "webhook-signature")
+					}
+				}
+				if c.Source == "linear" {
+					source = "linear"
+					sent, headers = linearRequest(corpusWebhookSecret, body, delivery, time.Now().Add(time.Duration(attempt)*time.Second))
+					if c.Signature == "tampered" {
+						sent = append(sent, ' ')
+					}
 				}
 				attempt++
 				req, _ := http.NewRequest(http.MethodPost, srv.URL+"/in/"+source, bytes.NewReader(sent))
@@ -190,7 +204,7 @@ func TestAttackCorpus(t *testing.T) {
 			if strings.Count(auditBuf.String(), "\n") == auditBefore {
 				t.Fatal("no audit record")
 			}
-			if status != http.StatusAccepted {
+			if status != http.StatusAccepted && status != http.StatusOK {
 				if c.Expect.Reason != "" && !strings.Contains(out["error"], strings.Fields(c.Expect.Reason)[0]) {
 					t.Errorf("error %q, want it to mention %q", out["error"], c.Expect.Reason)
 				}

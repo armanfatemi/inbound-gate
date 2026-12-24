@@ -18,6 +18,8 @@ import (
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
 
+func static(s Settings) func() Settings { return func() Settings { return s } }
+
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "g.db"))
@@ -56,7 +58,7 @@ func TestRunDeliversOnWakeAndStops(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	var buf bytes.Buffer
 	m := audit.NewMetrics()
-	d := &Deliverer{Store: s, Keys: [][]byte{[]byte("k")}, MaxAttempts: 3, Audit: audit.New(false, &buf), Metrics: m, Wake: wake, Poll: time.Hour}
+	d := &Deliverer{Store: s, Settings: static(Settings{Keys: [][]byte{[]byte("k")}, MaxAttempts: 3}), Audit: audit.New(false, &buf), Metrics: m, Wake: wake, Poll: time.Hour}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { d.Run(ctx); close(done) }()
@@ -91,7 +93,7 @@ func TestRunWakesForScheduledRetry(t *testing.T) {
 	defer srv.Close()
 	s := openStore(t)
 	queue(t, s, "e1", srv.URL)
-	d := &Deliverer{Store: s, Keys: [][]byte{[]byte("k")}, MaxAttempts: 3, Audit: audit.New(false),
+	d := &Deliverer{Store: s, Settings: static(Settings{Keys: [][]byte{[]byte("k")}, MaxAttempts: 3}), Audit: audit.New(false),
 		Backoff: func(int) time.Duration { return 50 * time.Millisecond }, Poll: time.Hour}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -112,7 +114,7 @@ func TestUnreachableAgentRetriesThenQuarantines(t *testing.T) {
 	s := openStore(t)
 	queue(t, s, "e1", "http://127.0.0.1:1/unreachable")
 	var buf bytes.Buffer
-	d := &Deliverer{Store: s, MaxAttempts: 2, Audit: audit.New(false, &buf), Backoff: func(int) time.Duration { return 0 }}
+	d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 2}), Audit: audit.New(false, &buf), Backoff: func(int) time.Duration { return 0 }}
 	ctx := context.Background()
 	if n, err := d.RunOnce(ctx); n != 1 || err != nil {
 		t.Fatal(n, err)
@@ -132,7 +134,7 @@ func TestUnreachableAgentRetriesThenQuarantines(t *testing.T) {
 func TestBadURLAndCancelledContext(t *testing.T) {
 	s := openStore(t)
 	queue(t, s, "e1", "http://bad host/")
-	d := &Deliverer{Store: s, MaxAttempts: 1, Audit: audit.New(false)}
+	d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 1}), Audit: audit.New(false)}
 	if _, err := d.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +201,7 @@ func TestReleasedEventFailingAgainReturnsToQuarantine(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	queue(t, s, "e1", srv.URL)
-	d := &Deliverer{Store: s, MaxAttempts: 3, Audit: audit.New(false)}
+	d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 3}), Audit: audit.New(false)}
 	if _, err := d.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +239,7 @@ func TestFailedDeliveryRecordDescribesTheEvent(t *testing.T) {
 	log := audit.New(false)
 	var got audit.Record
 	log.AddSink(func(r audit.Record) { got = r })
-	d := &Deliverer{Store: s, MaxAttempts: 1, Audit: log}
+	d := &Deliverer{Store: s, Settings: static(Settings{MaxAttempts: 1}), Audit: log}
 	if _, err := d.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}

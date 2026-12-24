@@ -1,0 +1,60 @@
+{
+  "action": "create",
+  "actor": {
+    "id": "a11ce000-1111-4111-8111-111111111111",
+    "name": "Alice Adams",
+    "email": "alice@example.com",
+    "avatarUrl": null,
+    "url": "https://linear.app/acme/profiles/alice",
+    "type": "user"
+  },
+  "createdAt": "2026-01-08T16:33:12.000Z",
+  "data": {
+    "id": "96000000-2222-4222-8222-222222222222",
+    "createdAt": "2026-01-08T16:33:12.000Z",
+    "updatedAt": "2026-01-08T16:33:12.000Z",
+    "archivedAt": null,
+    "name": "Checkout flow",
+    "description": "Faster checkout process",
+    "content": "## Goals\nTwo steps.",
+    "slugId": "4a8f0c1d2e3f",
+    "color": "#5e6ad2",
+    "icon": null,
+    "statusId": "57a7e000-2222-4222-8222-222222222222",
+    "status": {
+      "id": "57a7e000-2222-4222-8222-222222222222",
+      "name": "In Progress",
+      "color": "#f2c94c",
+      "type": "started"
+    },
+    "creatorId": "a11ce000-1111-4111-8111-111111111111",
+    "leadId": "b0b00000-1111-4111-8111-111111111111",
+    "lead": {
+      "id": "b0b00000-1111-4111-8111-111111111111",
+      "name": "Bob Brown",
+      "email": "bob@example.com",
+      "avatarUrl": null,
+      "url": "https://linear.app/acme/profiles/bob"
+    },
+    "memberIds": [
+      "a11ce000-1111-4111-8111-111111111111",
+      "b0b00000-1111-4111-8111-111111111111"
+    ],
+    "teamIds": [
+      "7ea00000-2222-4222-8222-222222222222"
+    ],
+    "labelIds": [],
+    "priority": 0,
+    "sortOrder": 1.5,
+    "prioritySortOrder": 0,
+    "health": "onTrack",
+    "startDate": "2026-01-10",
+    "targetDate": "2026-03-01",
+    "url": "https://linear.app/acme/project/checkout-flow-4a8f0c1d2e3f"
+  },
+  "type": "Project",
+  "organizationId": "0a0a0a0a-1111-4111-8111-111111111111",
+  "url": "https://linear.app/acme/project/checkout-flow-4a8f0c1d2e3f",
+  "webhookTimestamp": 1767889992512,
+  "webhookId": "40000000-2222-4222-8222-222222222222"
+}

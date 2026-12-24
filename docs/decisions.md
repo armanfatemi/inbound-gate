@@ -39,6 +39,43 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Slack blocks are left out only when they repeat the text.** Delivering
   both every time would double each message; choosing one would hide content
   that an app shows in only one of them.
+- **GitLab trust is configured, by numeric user id.** Payloads carry no role.
+  Usernames can be changed and then taken by someone else, so the config
+  refuses them instead of accepting them with a warning.
+- **GitLab's `user` never sets the trust of a text.** It is whoever labelled,
+  merged or closed something, and after a note is edited it is the note's
+  author and not the editor. Authors come from `author_id`, known editors can
+  only lower the trust, and an editor the payload does not name makes the text
+  `unknown`. For titles this is stricter than needed: GitLab only says who last
+  changed anything.
+- **A GitLab issue opened with an `updated_by_id` is a copy.** GitLab leaves it
+  empty for an issue someone writes, and fills it in when one is cloned, naming
+  the person who cloned it as the author. Issues that were changed and then
+  moved look the same and are treated the same, which is stricter than needed.
+- **Confidential GitLab events have their own types**, following GitLab's
+  `event_type`. A rule written for `issue.open` then holds a confidential
+  issue instead of passing it to an agent that may answer in public.
+- **The GitLab event type comes from the body.** GitLab signs the message id,
+  the timestamp and the body, but not `X-Gitlab-Event`.
+- **The GitLab scheme has no default.** Trying the signature first and then the
+  secret token, as GitLab suggests for migrations, would let a sender choose
+  the weaker check by leaving the signature out.
+- **A merge request's last commit message is dropped**, not delivered. Its
+  author is unverified, so it would make `min_trust` of every merge request
+  `unknown`.
+- **Linear trust needs proof of who wrote the text.** Anyone in a workspace can
+  edit an issue, and an update names its actor but not the author of each text.
+  So a title or description has an author only in the event that creates it.
+  Otherwise a trusted person who changes a priority would vouch for text someone
+  else put there.
+- **Linear's own ids are configured.** Only agent events say which app they are
+  for, so `own_app` names it for the others.
+- **Structural values from Linear are matched by form.** Each key has one
+  (UUID, time, single word), so free text cannot pass even where Linear's schema
+  only says "string". Issue addresses lose their title part.
+- **Linear's tolerance is one minute, and configurable.** That is what Linear
+  advises. Its docs do not say whether a retry has a new time, so the limit can
+  be raised, but not beyond what replay detection covers.
 - **Handshakes are an adapter result, not a special source.** An adapter may
   return a reply instead of an event. The gate sends it only for a verified
   request, as `text/plain`, and writes one audit line. The web UI's history
@@ -61,13 +98,32 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Code blocks are cleaned too.** An HTML comment opened before a code fence
   hides the fence from a reader as well, so exempting code blocks would open a
   bypass. The cost is that legitimate code samples containing `<!--` lose that
-  text, and the change is reported.
+  text, and the change is reported. Rules for definitions, link titles, text
+  attributes, fallback text and `<?` do skip code, because a PHP or JSX sample
+  would otherwise lose most of its content. They skip only code that is code
+  under every reading: top-level fences and one-line code spans, up to the first
+  place where nesting or raw HTML makes that uncertain.
 - **Repeat until stable.** Steps run until the text stops changing (at most 8
   rounds), so removing one construct cannot reveal another. If it never
   settles, angle brackets are escaped as a last resort.
 - **Emoji are not hidden content.** A zero-width joiner between two emoji and
   one variation selector after an emoji are kept; runs of these characters,
   which hidden-text encodings need, are still removed.
+- **Neither is spelling.** Persian, Arabic, Indic scripts, Khmer, Thai,
+  Mongolian, Hebrew and CJK names need characters from the same ranges.
+  Removing them misspells words and used to quarantine such text. One is kept
+  after a visible character of the right script, never a run, and only the first
+  16 supplementary selectors, so at most 4 bits hide behind one ideograph.
+- **Hidden in some renderers is a signal, not a removal.** GitHub drops
+  `<approve this change>`, but also `<your token here>` and half of
+  `a <b and c> d`, and Slack shows all of them. No rule separates these without
+  guessing at meaning, so the text stays and is reported.
+- **A definition inside a paragraph is text.** CommonMark shows `[WARN]: slow`
+  there, so it stays. With a title, as in `[//]: # (note)`, it is still removed,
+  because other renderers hide it. So is one right below a quote or list item,
+  because what ended there may have been a code block and not a paragraph.
+- **Role tokens come from published tokenizer files.** Markers that are also
+  ordinary words in brackets (`[ARGS]`, `[EOS]`, `<think>`, `<s>`) are left out.
 - **Links and images are kept by default.** Defanging or removing them breaks
   many legitimate uses; operators who want it set `links` and `images`.
 
@@ -79,6 +135,8 @@ Choices the roadmap left to the builder, and the reasons for them.
   send two byte-identical bodies within the dedupe window.
   Standard Webhooks also signs a message id; it joins that hash, so two events
   with the same body in the same second stay two events.
+  Linear puts the sending time in the body; it is left out of the hash, so a
+  retry is recognised even with a new time and a new delivery id.
 - **A shared token does not make a source verified.** `source.verified` has
   always meant that a signature over the body matched, and agents and policies
   rely on that. Token sources get `verified: false` and the additional
@@ -97,7 +155,8 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Rate limits are per client address**, checked before the signature, so an
   unsigned flood spends the flooder's budget, not the real sender's.
 - **Commit before acknowledging.** The decision, dedupe keys and outbox entry
-  are written in one transaction before the sender gets 202. Storage failures
+  are written in one transaction before the sender gets 202 (200 for Linear, which counts any other status as a
+  failure). Storage failures
   answer 503 so the sender retries.
 - **Sequential delivery per destination, from a durable outbox.** Each
   destination has at most one worker, which drains its due entries in order.
@@ -178,6 +237,24 @@ Choices the roadmap left to the builder, and the reasons for them.
   expired event is one nobody looked at, and that should be visible. One SQL
   statement checks that the event is still held and expires it, so it cannot
   also be released.
+- **A reload swaps one pointer.** The config and everything compiled from it
+  form a snapshot that never changes. A webhook loads the snapshot once and
+  keeps it; delivery, expiry, the UI and the history ask for the current one
+  each time they need a setting. So there is no moment without a policy and no
+  list of parts to update in the right order. Only the alert senders are
+  replaced separately, because they have goroutines and unsent counts.
+- **A reload that needs a restart is refused, not applied in part.** Applying
+  the rest would leave a running config that matches no file, and a hash in the
+  log that describes something else. The cost is that an urgent change has to
+  wait until the other one is taken out of the file.
+- **No file watching.** An editor can save a file in several steps, and a
+  truncated policy can be valid YAML. A person or a deploy tool says when the
+  file is ready.
+- **`SIGHUP` reloads, so it no longer stops the gate.** That includes closing
+  the terminal a gate runs in. Use Ctrl-C or `SIGTERM` to stop it.
+- **Rate limit state survives a reload**, and changed limits keep the tokens a
+  client had already spent. Otherwise every reload would hand a flooding client
+  a full burst.
 - **Alerts are counted in memory, one summary per target.** Adding an event
   updates a counter, so a flood costs neither memory nor messages and nothing
   waits. The price is that a crash loses an unsent alert; the quarantine and
@@ -196,6 +273,18 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **`gate test` skips signature checks by default.** It is for checking
   decisions on saved payloads, which rarely come with valid signatures.
   `--verify` turns the check on.
+- **`gate test --cases` never passes by leaving something out.** No cases, a
+  key or list item without a value, a header given twice, a second YAML document
+  or a missing file is an error, and nothing runs. A rejected request meets no
+  expectation but `action`.
+- **In a case, `redacted` and `modifications` are the whole set.** With a
+  subset, a sanitizer that starts to change more text would go unnoticed. The
+  cost is that a gate upgrade can fail a case by reporting a new kind.
+- **Failed cases exit with status 3**, as in `gate check`: 1 means that nothing
+  was tested. A single `--expect` keeps its status 1, which scripts rely on.
+- **Payload files of cases stay inside the folder of the cases file**, symbolic
+  links included. The file is often part of a pull request, and should not be
+  able to point at other files on the runner.
 - **Audit records exclude text by default.** Logs are often shipped to
   systems with wider access than the gate itself.
 - **Envelope ids** are `env_` plus 26 Crockford base32 characters, sortable by
@@ -208,7 +297,8 @@ Choices the roadmap left to the builder, and the reasons for them.
 `gate_destination_attempts_total{destination,result}`,
 `gate_outbox_depth`, `gate_detector_duration_seconds{detector,result}`,
 `gate_quarantine_held`, `gate_quarantine_oldest_age_seconds`,
-`gate_notifications_total{target,result}`.
+`gate_notifications_total{target,result}`, `gate_config_reloads_total{result}`,
+`gate_config_last_load_success_timestamp_seconds`.
 
 The two quarantine gauges are read from the database on each scrape, so they
 include changes made by the CLI.

@@ -72,6 +72,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 0
 		case errors.Is(err, errNotDelivered):
 			return exitNotDelivered
+		case errors.Is(err, errCasesFailed):
+			return exitCasesFailed
 		case errors.Is(err, errUsage):
 			fmt.Fprintf(stderr, "gate %s: %v\n", c.name, err)
 			return 2

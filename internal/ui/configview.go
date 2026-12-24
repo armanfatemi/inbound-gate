@@ -31,6 +31,8 @@ type sourceView struct {
 	TrustedUsers    map[string]string `json:"trusted_users,omitempty"`
 	TrustedBots     map[string]string `json:"trusted_bots,omitempty"`
 	TeamTrust       map[string]string `json:"team_trust,omitempty"`
+	AgentUsers      []string          `json:"agent_users,omitempty"`
+	OwnApp          []string          `json:"own_app,omitempty"`
 	ExtraStructural []string          `json:"extra_structural,omitempty"`
 	EventType       *locatorView      `json:"event_type,omitempty"`
 	DeliveryID      *locatorView      `json:"delivery_id,omitempty"`
@@ -43,6 +45,7 @@ type signatureView struct {
 	Algorithm       string `json:"algorithm,omitempty"`
 	Encoding        string `json:"encoding,omitempty"`
 	TimestampHeader string `json:"timestamp_header,omitempty"`
+	TimestampField  string `json:"timestamp_field,omitempty"` // in the signed body
 	Tolerance       string `json:"tolerance,omitempty"`
 }
 
@@ -102,7 +105,7 @@ type alertView struct {
 }
 
 func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
-	cfg := s.opts.Config
+	cfg := s.opts.Config()
 	sources := make([]sourceView, 0, len(cfg.Sources))
 	for i := range cfg.Sources {
 		sources = append(sources, viewSource(&cfg.Sources[i]))
@@ -140,6 +143,8 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 		retention = shortDuration(cfg.Quarantine.Retention.D())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"loaded_at": cfg.LoadedAt.UTC(),
+		"sha256":    cfg.Hash,
 		"sources":   sources,
 		"policy":    map[string]any{"default": cfg.Policy.Default, "rules": rules},
 		"detectors": detectors,
@@ -198,6 +203,19 @@ func viewSource(src *config.Source) sourceView {
 			v.Signature = &signatureView{Header: "X-Slack-Signature", Algorithm: "sha256", Encoding: "hex", TimestampHeader: "X-Slack-Request-Timestamp", Tolerance: "5m"}
 		}
 		v.TrustedUsers, v.TrustedBots, v.TeamTrust = src.Slack.TrustedUsers, src.Slack.TrustedBots, src.Slack.TeamTrust
+	case config.KindGitLab:
+		if sig := src.Signature; len(src.Secrets) > 0 {
+			v.Signature = &signatureView{Scheme: sig.Scheme, Header: sig.Header, Algorithm: sig.Algorithm, Encoding: sig.Encoding, TimestampHeader: sig.TimestampHeader}
+			if sig.Tolerance > 0 {
+				v.Signature.Tolerance = shortDuration(sig.Tolerance.D())
+			}
+		}
+		v.TrustedUsers, v.AgentUsers = src.GitLab.TrustedUsers, src.GitLab.AgentUsers
+	case config.KindLinear:
+		if v.Signed {
+			v.Signature = &signatureView{Header: "Linear-Signature", Algorithm: "sha256", Encoding: "hex", TimestampField: "webhookTimestamp", Tolerance: shortDuration(src.Linear.Tolerance.D())}
+		}
+		v.TrustedUsers, v.TeamTrust, v.OwnApp = src.Linear.TrustedUsers, src.Linear.WorkspaceTrust, src.Linear.OwnApp
 	case config.KindGeneric:
 		sig := src.Signature
 		if len(src.Secrets) > 0 {

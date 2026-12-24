@@ -99,12 +99,12 @@ type Options struct {
 	Retention    time.Duration
 	MaxEvents    int  // per class: accepted events and rejected requests are counted apart
 	StoreContent bool // keep the sanitized envelope; otherwise metadata only
-	// Sources are the configured source ids. A request for any other id is
-	// recorded under "unknown", so a scanner cannot fill the source list.
-	// Nil accepts every id.
-	Sources []string
-	Buffer  int // queue length; default 4096
-	Now     func() time.Time
+	// Known reports whether a source id is in the config. A request for any
+	// other id is recorded under "unknown", so a scanner cannot fill the
+	// source list. Nil accepts every id.
+	Known  func(id string) bool
+	Buffer int // queue length; default 4096
+	Now    func() time.Time
 }
 
 // Recorder writes audit records into the history tables and answers
@@ -112,7 +112,6 @@ type Options struct {
 type Recorder struct {
 	db      *sql.DB
 	opts    Options
-	known   map[string]bool
 	in      chan item
 	dropped atomic.Int64
 	writes  int
@@ -144,14 +143,7 @@ func Open(ctx context.Context, db *sql.DB, opts Options) (*Recorder, error) {
 			return nil, err
 		}
 	}
-	r := &Recorder{db: db, opts: opts, in: make(chan item, opts.Buffer), subs: map[*Subscription]struct{}{}}
-	if opts.Sources != nil {
-		r.known = map[string]bool{}
-		for _, s := range opts.Sources {
-			r.known[s] = true
-		}
-	}
-	return r, nil
+	return &Recorder{db: db, opts: opts, in: make(chan item, opts.Buffer), subs: map[*Subscription]struct{}{}}, nil
 }
 
 // Purge deletes the history tables. The gate calls it at start-up when the
@@ -164,7 +156,11 @@ func Purge(ctx context.Context, db *sql.DB) error {
 // Add queues a record. It never blocks: when the queue is full the record
 // is dropped and counted (see Dropped).
 func (r *Recorder) Add(rec audit.Record) {
-	if rec.DryRun || rec.Stage == audit.StageHandshake { // a handshake is not an event
+	switch rec.Stage {
+	case audit.StageHandshake, audit.StageConfigReloaded, audit.StageConfigReloadFailed:
+		return // not an event
+	}
+	if rec.DryRun {
 		return
 	}
 	select {
@@ -356,9 +352,14 @@ func (r *Recorder) apply(ctx context.Context, tx *sql.Tx, rec audit.Record) (int
 			return 0, err
 		}
 	case audit.StageExpired:
-		// Expiry deletes the event's text, so its copy here goes as well.
-		_, err := tx.ExecContext(ctx, `UPDATE ui_events SET updated_at = ?, status = ?, status_reason = ?, envelope = NULL WHERE id = ?`, ms, status, reason, id)
+		// Expiry deletes the event's text, so its copy here goes as well,
+		// with what a policy error quotes of it.
+		const cut = `reason = CASE WHEN reason LIKE 'policy error: %' THEN 'policy error' ELSE reason END`
+		_, err := tx.ExecContext(ctx, `UPDATE ui_events SET updated_at = ?, status = ?, status_reason = ?, envelope = NULL, `+cut+` WHERE id = ?`, ms, status, reason, id)
 		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE ui_stages SET `+cut+` WHERE event_id = ?`, id); err != nil {
 			return 0, err
 		}
 	case audit.StageRejected, audit.StageDuplicate, audit.StageError:
@@ -428,7 +429,7 @@ func nextStatus(cur, stage, action string) string {
 }
 
 func (r *Recorder) sourceName(id string) string {
-	if r.known == nil || r.known[id] || id == "" {
+	if r.opts.Known == nil || r.opts.Known(id) || id == "" {
 		return clip(id, 64)
 	}
 	return "unknown"

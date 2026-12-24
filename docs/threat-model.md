@@ -27,8 +27,8 @@ If you deploy the gate, you still have to:
 
 ## What the gate is for
 
-The gate sits between event sources (GitHub, Slack, or any signed JSON webhook
-through the generic adapter) and an agent. It is a boundary of a narrow kind:
+The gate sits between event sources (GitHub, GitLab, Slack, Linear, or any signed JSON
+webhook through the generic adapter) and an agent. It is a boundary of a narrow kind:
 it makes sure that what reaches the agent is authentic, fresh, cleaned and
 labelled, and that a policy you wrote, not the payload, decides what reaches
 the agent at all.
@@ -45,11 +45,11 @@ the agent at all.
 | Hostile signature headers | At most 16 signatures are considered, and the body is hashed once per configured secret however many there are. The preset schemes also bound the header's size, refuse repeated headers and accept one spelling of a timestamp. The header parsers are fuzzed. |
 | Ambiguous signed content | Standard Webhooks signs `id.timestamp.body`; ids containing `.` are refused, so one signature cannot be read as covering a different id, timestamp and body. |
 | Floods | Rate limits per source and client address, checked before the signature (429), and IP allow-lists (403). Cleaning work per field is bounded, and HTML is tokenized in linear time. |
-| Text a human cannot see | HTML comments, hidden elements, invisible and bidirectional Unicode, tag characters, variation-selector runs, chat-template role tokens and hidden Markdown are removed, and each removal is reported in the envelope's `modifications`. The starter policy quarantines any event where this happened. |
+| Text a human cannot see | HTML comments, hidden elements, invisible and bidirectional Unicode, tag characters, variation-selector runs, chat-template role tokens and hidden Markdown (comments, unused definitions and footnotes, titles) are removed, and each removal is reported in the envelope's `modifications`. The starter policy quarantines any event where this happened. |
 | Authored text posing as metadata | Adapters split each payload into `event.structural` (values the provider generated, such as numbers, ids and logins) and `untrusted` (anything a person typed, including issue titles, branch names and commit messages). Hidden characters are removed from structural values as well, and reported. Unknown GitHub fields are dropped. |
-| Trust confusion | Each field carries its own author and trust. `min_trust` is the lowest trust among all fields, so a maintainer's text never lends trust to an outsider's comment on it. |
+| Trust confusion | Each field carries its own author and trust. `min_trust` is the lowest trust among all fields, so a maintainer's text never lends trust to an outsider's comment on it. For GitLab, someone who labels, merges or edits another person's text does not lend it their trust either. |
 | Unreviewed events | Anything no rule matches goes to quarantine (`policy.default: quarantine`). Errors while evaluating a rule also quarantine. |
-| Lost events | Decisions are committed to SQLite before the sender gets 202; delivery is retried with backoff and failed deliveries land in quarantine. |
+| Lost events | Decisions are committed to SQLite before the sender gets 202 (200 for Linear); delivery is retried with backoff and failed deliveries land in quarantine. |
 
 The [attack corpus](../testdata/attacks) has a fixture for each of these,
 modelled on published attacks, and runs in CI.
@@ -93,6 +93,29 @@ What it does not do:
 - **Visible instructions in untrusted text.** The gate passes them through.
   The `instruction-in-issue-title` fixture is delivered on purpose to make this
   explicit.
+- **Everything a reader might miss.** The sanitizer removes text that is not
+  displayed. It does not find text that is displayed but easy to overlook, or
+  that only one renderer hides:
+  - Collapsed `<details>`, text pushed away by blank lines or very long lines,
+    and image alt text (unless `strip_image_alt` is set).
+  - Words inside HTML tags or after a code fence's language, and links whose text
+    names another site. These are reported as [signals](config.md#sanitize), and
+    the starter policy delivers them.
+  - Link targets, one-word destinations of link definitions, and attributes such
+    as `id`, `class` and `data-*`, or any attribute of a tag that is not HTML.
+  - Text hidden by a stylesheet, by `<font color>`, or by matching a background
+    set on another element.
+  - Comments inside code blocks' own languages (Mermaid `%%`), and maths that
+    draws nothing (`\phantom`, white `\color`).
+  - Private use characters, homoglyphs, spaced-out role tokens and piles of
+    combining marks. They are visible, though perhaps not readable.
+  - Text concealed by terminal codes. The escape character is removed, which
+    makes the rest visible.
+  - A few bits per visible character: a script's own joiners, direction marks and
+    selectors are kept where spelling allows one.
+  - Definitions and footnotes in ambiguous nesting. The sanitizer does not
+    contain a full Markdown parser. Where it is unsure it removes, but unusual
+    mixes of lists, quotes and unclosed fences can still get one through.
 - **Paraphrased, translated, encoded or otherwise novel injections.** The
   optional detectors can score text, but no detector is a boundary: adaptive
   attackers rewrite until a classifier says yes. Use detector scores to route
@@ -122,17 +145,40 @@ What it does not do:
 - **Label-like names chosen by maintainers.** Label and discussion category
   names stay structural because only people with triage rights create them;
   they are cleaned of hidden characters but not otherwise checked.
+- **Earlier edits in GitLab.** An event names the author and the latest editor
+  of a text, not everyone in between. If a less trusted member changes a
+  trusted person's issue and that person edits it again, the text counts as
+  the trusted person's. For titles, GitLab does not even name the latest
+  editor; the gate assumes whoever last changed the issue.
+- **Cloned GitLab issues.** Whoever clones an issue becomes the author of its
+  text. The gate recognises a clone when it is opened and treats the text as
+  `unknown`, but later events about it do not show that it is one. Text that a
+  trusted person cloned from a stranger's issue then counts as theirs.
+- **GitLab branches made by others.** A merge request's source branch name has
+  the trust of the merge request's author, who chose the branch but may not
+  have named it.
+- **Changes to GitLab roles.** `gitlab.trusted_users` is a list you keep. It
+  does not notice when someone leaves the project.
 - **Guests and compromised accounts in a Slack workspace.** Slack events do not
   say that an author is a guest, so `slack.team_trust` covers guests as well.
   List people in `trusted_users` where that matters.
 - **Slack content outside the event.** Earlier messages in a thread, file
   contents and linked pages are not in the envelope. An agent that reads them
   through the Slack API gets text the gate has not cleaned or labelled.
+- **Guests, other agents and API keys in a Linear workspace.** Linear events do
+  not mark guests or agents, so `linear.workspace_trust` covers them too. A
+  script that uses a person's API key writes as that person.
+- **Text mixed by Linear.** `promptContext` in an agent session is one string
+  with text by many people. The gate labels all of it `unknown` and cannot tell
+  a workspace's guidance from an imitation of it in an issue. Use the separate
+  fields.
+- **Captured Linear requests, if `linear.tolerance` is raised.** One that never
+  reached the gate can be delivered for that long. One that did is a duplicate.
 - **A compromised or malicious source.** If the provider itself, or someone
   holding the webhook secret, sends a crafted payload with valid signatures,
   structural values can lie. Trust comes from the provider's own fields (for
-  GitHub, `author_association` and your `trusted_users`; for Slack, only the ids
-  in your config).
+  GitHub, `author_association` and your `trusted_users`; for GitLab, Slack
+  and Linear, only the ids in your config).
 - **Trusted authors.** A maintainer's account can be compromised, and a
   maintainer can paste untrusted text. Trust levels describe who wrote the text,
   not whether it is safe.
@@ -153,9 +199,16 @@ Secrets: one webhook secret per source (two while it is being rotated), one
 delivery secret shared with each agent (destinations without their own use the
 default one), and an optional admin token. All come from environment variables or
 files, never from the config file. Rotate the delivery secret with
-`previous_secret_env`: the gate signs with both while consumers move over.
+`previous_secret_env` or `previous_secret_file`: the gate signs with both while consumers move over.
 Rotate a source's webhook secret with its own `previous_secret_env` or
 `previous_secret_file`: the gate accepts both while the sender moves over.
+
+A [reload](config.md#reloading) replaces the config and the secrets kept in
+files while the gate runs. Whoever can write the config file decides what the
+gate lets through, so protect it like the secrets. The admin token can ask for
+a reload, but only of the file already there. The token itself comes from the
+environment, so if it leaks, restart the gate with a new one; a reload keeps
+the old one.
 
 The admin listener (metrics, health, quarantine API, web UI) binds to `127.0.0.1` by
 default and the quarantine API is off unless `admin_token_env` is set. Do not

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Signature schemes for generic sources.
+// Signature schemes for generic sources. GitLab sources use two of them.
 const (
 	SchemeHMAC             = "hmac" // the default: described by the other signature keys
 	SchemeStandardWebhooks = "standard-webhooks"
@@ -19,7 +19,7 @@ const (
 // TokenOnly reports whether the source accepts a shared token instead of a
 // signature over the body.
 func (s *Source) TokenOnly() bool {
-	return s.Kind == KindGeneric && s.Signature.Scheme == SchemeToken && len(s.Secrets) > 0
+	return (s.Kind == KindGeneric || s.Kind == KindGitLab) && s.Signature.Scheme == SchemeToken && len(s.Secrets) > 0
 }
 
 // Signed reports whether requests carry a signature the gate checks.

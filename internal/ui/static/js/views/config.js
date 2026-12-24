@@ -4,7 +4,7 @@
 import { h, icon, mount } from "../lib/dom.js";
 import { api } from "../lib/api.js";
 import { registerView } from "../lib/registry.js";
-import { num, duration } from "../lib/format.js";
+import { num, duration, exact } from "../lib/format.js";
 import { pageHead, panel, skeletonRows, errorBox, actionBadge, trust } from "../lib/components.js";
 
 const yes = (b) => (b ? "On" : "Off");
@@ -17,7 +17,7 @@ function sourcePanel(src, count) {
     h("div", { class: "panel-head" },
       h("div", { class: "source-head" },
         h("h2", {}, src.id),
-        h("span", { class: "chip" }, { github: "GitHub", slack: "Slack" }[src.kind] || "Generic"),
+        h("span", { class: "chip" }, { github: "GitHub", gitlab: "GitLab", slack: "Slack", linear: "Linear" }[src.kind] || "Generic"),
         h("span", { class: "endpoint" }, "POST " + src.path),
         src.signed ? h("span", { class: "chip good" }, icon("lock", 12), "Signed")
           : src.token_only ? h("span", { class: "chip warn" }, icon("alert", 12), "Token only: the body is not signed")
@@ -29,6 +29,7 @@ function sourcePanel(src, count) {
         sig ? ["Signature", h("span", {}, h("code", {}, sig.header), sig.algorithm ? ` ${sig.algorithm.toUpperCase()}` : "", sig.encoding ? `, ${sig.encoding}` : "",
           sig.scheme && sig.scheme !== "hmac" ? ` (${sig.scheme})` : "")] : ["Signature", "Not checked"],
         sig && sig.timestamp_header ? ["Timestamp", h("span", {}, h("code", {}, sig.timestamp_header), `, within ${sig.tolerance}`)]
+          : sig && sig.timestamp_field ? ["Timestamp", h("span", {}, h("code", {}, sig.timestamp_field), ` in the body, within ${sig.tolerance}`)]
           : sig && sig.tolerance ? ["Timestamp", `In the signature header, within ${sig.tolerance}`] : null,
         ["Rate limit", `${num(src.rate_limit.per_second)} per second per address, bursts of ${num(src.rate_limit.burst)}`],
         ["Allowed IPs", src.allow_ips.length ? src.allow_ips.map((ip) => h("code", {}, ip)) : "Any"],
@@ -47,6 +48,8 @@ function sourcePanel(src, count) {
         trustRow("Trusted users", src.trusted_users),
         trustRow("Trusted bots", src.trusted_bots),
         trustRow("Trust by workspace", src.team_trust),
+        src.agent_users && src.agent_users.length ? ["The agent's own users", src.agent_users.map((id) => h("code", {}, id))] : null,
+        src.own_app && src.own_app.length ? ["This agent's ids", src.own_app.map((id) => h("code", {}, id))] : null,
         src.extra_structural && src.extra_structural.length ? ["Extra structural", src.extra_structural.map((p) => h("code", {}, p))] : null,
       ]))),
     src.fields && src.fields.length ? h("div", { class: "table-wrap" }, h("table", { class: "data", "aria-label": `Field mapping for ${src.id}` },
@@ -101,7 +104,7 @@ registerView({
   key: "s",
   render(ctx) {
     const box = h("div", {}, skeletonRows(10));
-    mount(ctx.root, pageHead("Sources & policy", "What this gate accepts, how it cleans text, and the rules that decide. Read-only: change gate.yaml and restart to edit. Secrets are never shown here."), box);
+    mount(ctx.root, pageHead("Sources & policy", "What this gate accepts, how it cleans text, and the rules that decide. Read-only: change gate.yaml and reload the gate to edit. Secrets are never shown here."), box);
 
     Promise.all([api.get("/config"), api.get("/stats", { window: "24h" })]).then(([cfg, stats]) => {
       const counts = Object.fromEntries((stats.sources || []).map((s) => [s.source, s.total]));
@@ -129,6 +132,7 @@ registerView({
             h("dd", {}, h("span", { class: "chip" }, x.transport), h("code", {}, x.target), h("span", { class: "muted" }, `${x.timeout}, on error ${x.on_error}`)),
           ])) : h("p", { class: "muted" }, "None configured. Detectors are optional plug-ins that score text.")),
           panel("Gate", {}, h("dl", { class: "kv" },
+            h("dt", {}, "Config loaded"), h("dd", {}, exact(cfg.loaded_at).slice(0, 19), cfg.sha256 ? h("code", { title: "Start of the file's SHA-256" }, cfg.sha256) : null),
             h("dt", {}, "Webhooks"), h("dd", {}, h("code", {}, cfg.server.listen)),
             h("dt", {}, "Admin"), h("dd", {}, h("code", {}, cfg.server.admin_listen)),
             h("dt", {}, "Body limit"), h("dd", {}, `${num(cfg.server.max_body_bytes)} bytes`),

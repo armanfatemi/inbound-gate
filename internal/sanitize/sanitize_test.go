@@ -227,6 +227,7 @@ func FuzzClean(f *testing.F) {
 		"plain", "<!-- x -->", "<div hidden>x</div>", "<|im_start|>", "[//]: # (x)",
 		"\u200B\u202E\U000E0041\uFE0F", "<script>", "[a](b \"c\")", "<<!---->!--", "a\xffb",
 		"<|im_<!-- -->start|>", "<div style='display:none'><div>", "<!<!--x-->--", "![x](y)",
+		"[^a]: x\n\n    y", "> [a]:\n> b\n> 'c'", "<picture>x</picture>", "```\n<?php\n```", "می\u200cخ", "&#xE0041;", "<|turn>", "f <| g |> h",
 	}
 	for _, s := range seeds {
 		f.Add(s, true, uint8(0))
@@ -245,17 +246,7 @@ func FuzzClean(f *testing.F) {
 		if !utf8.ValidString(r.Text) {
 			t.Fatal("output is not valid UTF-8")
 		}
-		rs := []rune(r.Text)
-		var prev rune
-		for i, ch := range rs {
-			if IsRemovedRune(ch) && !keepInEmoji(rs, i, prev) {
-				t.Fatalf("output contains removed rune %U outside an emoji sequence", ch)
-			}
-			if (ch == vs15 || ch == vs16) && (prev == vs15 || prev == vs16) {
-				t.Fatalf("selector run survived")
-			}
-			prev = ch
-		}
+		assertNoHiddenRunes(t, r.Text)
 		if utf8.RuneCountInString(r.Text) > o.MaxChars {
 			t.Fatal("output longer than limit")
 		}
@@ -273,6 +264,67 @@ func FuzzClean(f *testing.F) {
 		for _, m := range r.Modifications {
 			if m.Count < 1 {
 				t.Fatalf("zero-count modification %v", m)
+			}
+		}
+	})
+}
+
+// assertNoHiddenRunes checks, without the code under test's context rules,
+// that no two invisible characters follow each other, apart from Braille
+// blanks, hieroglyph controls, and the three tag flags.
+func assertNoHiddenRunes(t *testing.T, s string) {
+	t.Helper()
+	for _, f := range tagFlags {
+		s = strings.ReplaceAll(s, "\U0001F3F4"+string(f), "")
+	}
+	var prev rune
+	for _, r := range s {
+		k := charKind(r)
+		if k == KindControl || k == KindTag {
+			t.Fatalf("output contains %U", r)
+		}
+		if k != "" && r != 0x2800 && (r < 0x13430 || r > 0x1343F) {
+			switch {
+			case (r == zwj || isMark(r)) && prev == vs16: // after an emoji
+			case prev != 0 && charKind(prev) != "":
+				t.Fatalf("hidden run: %U after %U", r, prev)
+			case prev < 0x80 && !isMark(r) && !isKeycapBase(prev):
+				t.Fatalf("%U after %q", r, prev)
+			}
+		}
+		prev = r
+	}
+}
+
+// FuzzMarkdown builds documents from structural pieces, which random bytes
+// rarely form, and checks that cleaning is idempotent, whatever the length
+// limit cuts, and bounded.
+func FuzzMarkdown(f *testing.F) {
+	pieces := []string{
+		"\n", "\n\n", "> ", "- ", "1. ", "    ", "\t", "[^a]", "[^a]: note", "[b]: http://x", " \"t\"", "\n'u\nv'", "[b]", "[c][b]", "[", "]", "](", ")",
+		"```", "```go x", "~~~", "`", "``", "<", ">", "<!--", "-->", "<?php", "?>", "<div>", "</div>", "<picture>", "</picture>", "<video>", "<img src=x title=\"y\">",
+		"<a href=\"http://x\">", "</a>", "<pre>", "<b hidden>", "</b>", "<p style=\"opacity:0\">", "word", " ", "\\", "|", "# ", "&#8203;", "&#xE0041;", "<|", "|>", "x",
+		"ی", "\u200c", "\u200d", "א", "\u200f", "葛", "\U000E0100", "\u2800", "⣿", "\U0001F3F4", string(tagFlags[0]), "\u0301", "\u034f", "\ufe0f", "❤", "\u200b", "ខ", "\x00", "\xff",
+	}
+	f.Add([]byte{7, 1, 8, 1, 5, 40}, uint16(0))
+	f.Add([]byte{18, 41, 0, 27, 0, 18, 1, 9, 10}, uint16(12))
+	f.Add([]byte{29, 41, 1, 41, 30, 33, 9, 11}, uint16(0))
+	f.Fuzz(func(t *testing.T, idx []byte, limit uint16) {
+		var b strings.Builder
+		for _, i := range idx {
+			b.WriteString(pieces[int(i)%len(pieces)])
+		}
+		o := Defaults()
+		o.MaxChars = int(limit)
+		r := Clean(b.String(), o)
+		assertNoHiddenRunes(t, r.Text)
+		again := Clean(r.Text, o)
+		if again.Text != r.Text {
+			t.Fatalf("not idempotent:\n 0: %q\n 1: %q\n 2: %q", b.String(), r.Text, again.Text)
+		}
+		for _, m := range again.Modifications {
+			if m.Kind != KindUnrendered && m.Kind != KindLinkMismatch {
+				t.Fatalf("clean text reported %v: %q", m, r.Text)
 			}
 		}
 	})

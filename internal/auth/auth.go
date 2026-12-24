@@ -38,6 +38,9 @@ type Result struct {
 	Timestamp string
 	// DeliveryID is the sender's signed message id, when the scheme has one.
 	DeliveryID string
+	// Content is the signed content that identifies the event, when that is
+	// not the whole body because the sending time is part of it.
+	Content string
 }
 
 // Verifier checks one request against a source's signing scheme.
@@ -72,6 +75,9 @@ func ForSource(src *config.Source) Verifier {
 			Tolerance:       5 * time.Minute,
 			Secrets:         src.Secrets,
 		}
+	}
+	if src.Kind == config.KindLinear {
+		return &Linear{Tolerance: src.Linear.Tolerance.D(), Secrets: src.Secrets}
 	}
 	s := src.Signature
 	switch s.Scheme {
