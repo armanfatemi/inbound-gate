@@ -1,0 +1,39 @@
+# For the manifests in this directory; kustomization.yaml puts it in a
+# ConfigMap. Every key here also works with v0.1.0.
+server:
+  listen: ":8080"
+  admin_listen: ":9090"                 # networkpolicy.yaml says who may connect
+  admin_token_env: GATE_ADMIN_TOKEN     # needed to reload; there is no file setting
+  trusted_proxies: ["10.244.0.0/16"]    # CHANGE: where your ingress controller's pods get addresses
+
+storage:
+  path: /var/lib/gate/gate.db
+
+deliver:
+  url: http://agent.agent.svc.cluster.local:3000/events   # CHANGE
+  secret_file: /run/gate-secrets/delivery
+
+sources:
+  - id: github
+    kind: github
+    secret_file: /run/gate-secrets/github
+
+policy:
+  default: quarantine
+  rules:
+    - name: ignore-pings
+      when: event.type == "ping"
+      action: drop
+
+    - name: hidden-content
+      when: hidden_content
+      action: quarantine
+      reason: text contained hidden content
+
+    - name: maintainers
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+
+    - name: outside-issues
+      when: event.type in ["issues.opened", "issue_comment.created"]
+      action: deliver

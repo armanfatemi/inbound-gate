@@ -1,0 +1,37 @@
+# /etc/gate/gate.yaml, for gate.service. Every key here also works with v0.1.0.
+server:
+  listen: "127.0.0.1:8080"              # the reverse proxy runs on this machine
+  admin_listen: "127.0.0.1:9090"
+  trusted_proxies: ["127.0.0.1/32", "::1/128"]
+
+storage:
+  path: /var/lib/gate/gate.db
+
+deliver:
+  url: http://127.0.0.1:3000/events
+  secret_file: /etc/gate/secrets/delivery
+
+sources:
+  - id: github
+    kind: github
+    secret_file: /etc/gate/secrets/github
+
+policy:
+  default: quarantine
+  rules:
+    - name: ignore-pings
+      when: event.type == "ping"
+      action: drop
+
+    - name: hidden-content
+      when: hidden_content
+      action: quarantine
+      reason: text contained hidden content
+
+    - name: maintainers
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+
+    - name: outside-issues
+      when: event.type in ["issues.opened", "issue_comment.created"]
+      action: deliver

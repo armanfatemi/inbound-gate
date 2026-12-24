@@ -1,0 +1,35 @@
+# Works only if the cluster's network plug-in enforces NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gate
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: inbound-gate}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Webhooks, from the ingress controller only. The gate believes what these
+    # pods say about the client's address (trusted_proxies).
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress}      # CHANGE
+      ports: [{protocol: TCP, port: 8080}]
+    # Metrics and admin API, from Prometheus only.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}   # CHANGE
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{protocol: TCP, port: 9090}]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # The agent. Add a rule for each destination, detector and alert target.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: agent}        # CHANGE
+      ports: [{protocol: TCP, port: 3000}]
