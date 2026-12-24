@@ -291,6 +291,11 @@ The person behind an event is often not the author of its text, so:
     become `external` after an unlisted person or bot changes its labels; list
     the accounts that do this.
   - If the event does not say who edited a text, it is `unknown`.
+- Cloning an issue makes whoever clones it the author of someone else's words.
+  The title and description of an issue that is opened with an `updated_by_id`
+  are therefore `unknown`; GitLab sets it on clones, and on moved issues that
+  had been changed before. **Later events** about a clone (a label, a note)
+  carry no such sign, and its text then has the trust of whoever cloned it.
 - GitLab only names the latest editor. Text that a stranger added before a
   trusted author's own later edit counts as the author's. For issues and merge
   requests, only the author and project members can edit.
@@ -446,7 +451,7 @@ bots repeat text that others wrote.
 |---|---|
 | `event.text`, `event.blocks[n]`, `event.metadata`, `topic`, `purpose`, channel names | The sender |
 | `event.username`, `event.bot_profile.name`, `event.user_profile.*` names | The sender |
-| `event.files[n].name` and `.title` | Who uploaded the file. `unknown` for linked documents and forwarded email |
+| `event.files[n].name` and `.title` | Who uploaded the file, with the lower trust if someone else edited it. `unknown` for linked documents and forwarded email |
 | Other text about a file, such as `preview` | `unknown` |
 | `event.attachments[n].*` | Always `unknown`: link previews and quoted messages are other people's words |
 | The same under `event.message` (after an edit), `event.previous_message` (before it, or deleted) and `event.root` (the start of the thread) | The author of that message |
@@ -849,7 +854,7 @@ quarantine:
 | `targets[].name` | required | Shown in logs and metrics. Lowercase letters, digits, `-` and `_`. |
 | `targets[].format` | required | `slack` for a Slack incoming webhook (or a service that accepts the same `{"text": ...}`), `json` for anything else. |
 | `targets[].url_env` / `url_file` | required | The address to post to. Slack webhook URLs are secrets, so the URL cannot be written in this file, and the gate never shows it in logs, errors, the UI or `gate validate`. |
-| `targets[].secret_env` / `secret_file` | required for `json` | Signs alerts in `X-Gate-Signature`, the way envelopes are signed. It must differ from the `deliver` secret: whoever can verify a signature can also create one. |
+| `targets[].secret_env` / `secret_file` | required for `json` | Signs alerts in `X-Gate-Signature`, the way envelopes are signed. It must differ from the secrets of `deliver` and every destination: whoever can verify a signature can also create one. |
 
 ### Retention
 

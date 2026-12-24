@@ -446,3 +446,34 @@ func TestSlackFixturesInvariant(t *testing.T) {
 		}
 	}
 }
+
+// Some files, such as canvases and posts, can be renamed by people other than
+// the one who uploaded them.
+func TestSlackFileEditors(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  map[string]any
+		want envelope.Trust
+	}{
+		{"own edit", map[string]any{"last_editor": "U0ALICE001", "editors": []any{"U0ALICE001"}}, envelope.TrustMember},
+		{"last editor", map[string]any{"last_editor": "U0MALLORY1"}, envelope.TrustUnknown},
+		{"editor", map[string]any{"editor": "U0MALLORY1"}, envelope.TrustUnknown},
+		{"one of the editors", map[string]any{"last_editor": "U0ALICE001", "editors": []any{"U0MALLORY1", "U0ALICE001"}}, envelope.TrustUnknown},
+		{"listed editor", map[string]any{"last_editor": "U0BOB00001"}, envelope.TrustCollaborator},
+	} {
+		src := slackSource()
+		src.Slack.TrustedUsers = map[string]string{"U0BOB00001": "collaborator"}
+		doc := slackFixture(t, "message.file_share")
+		file := at(doc, "event")["files"].([]any)[0].(map[string]any)
+		for k, v := range c.set {
+			file[k] = v
+		}
+		ev := mustAdaptSlack(t, src, doc)
+		if got := trustOfField(ev, "event.files[0].title"); got != c.want {
+			t.Errorf("%s: title has trust %s, want %s", c.name, got, c.want)
+		}
+		if got := trustOfField(ev, "event.text"); got != envelope.TrustMember {
+			t.Errorf("%s: the message itself has trust %s", c.name, got)
+		}
+	}
+}

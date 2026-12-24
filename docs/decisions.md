@@ -48,6 +48,10 @@ Choices the roadmap left to the builder, and the reasons for them.
   only lower the trust, and an editor the payload does not name makes the text
   `unknown`. For titles this is stricter than needed: GitLab only says who last
   changed anything.
+- **A GitLab issue opened with an `updated_by_id` is a copy.** GitLab leaves it
+  empty for an issue someone writes, and fills it in when one is cloned, naming
+  the person who cloned it as the author. Issues that were changed and then
+  moved look the same and are treated the same, which is stricter than needed.
 - **Confidential GitLab events have their own types**, following GitLab's
   `event_type`. A rule written for `issue.open` then holds a confidential
   issue instead of passing it to an agent that may answer in public.

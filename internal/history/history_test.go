@@ -539,3 +539,19 @@ func TestHandshakeIsNotAnEvent(t *testing.T) {
 		t.Fatal("handshake was recorded")
 	}
 }
+
+// The error of a rule can quote the value it failed on. The quarantine cuts
+// that when the event expires, and so must the history.
+func TestExpiredEventLosesQuotedText(t *testing.T) {
+	r := newRecorder(t, Options{StoreContent: true})
+	held := decided("env_X", "quarantine", t0)
+	held.Reason = "policy error: no such key: quoted words"
+	write(t, r, held, audit.Record{Time: t0.Add(time.Hour), Stage: audit.StageExpired, Source: "github", EnvelopeID: "env_X", Reason: "held longer than quarantine.retention"})
+	b, err := json.Marshal(get(t, r, "env_X"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "quoted words") || !strings.Contains(string(b), `"policy error"`) {
+		t.Fatalf("%s", b)
+	}
+}

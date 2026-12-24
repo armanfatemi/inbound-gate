@@ -88,3 +88,22 @@ func TestQuarantineProblems(t *testing.T) {
 		}
 	}
 }
+
+// Whoever receives alerts must not be able to sign envelopes for any agent,
+// not just for the default one.
+func TestAlertSecretIsNotADestinationSecret(t *testing.T) {
+	vars := map[string]string{"U": "https://alerts.example/x", "D": "agent-new", "DOLD": "agent-old", "OWN": "alerts-only"}
+	for secret, ok := range map[string]bool{"D": false, "DOLD": false, "OWN": true} {
+		_, err := parseQuarantine(t, `
+destinations:
+  maintainer: {url: "http://m.example/", secret_env: D, previous_secret_env: DOLD}
+quarantine: {notify: {targets: [{name: a, format: json, url_env: U, secret_env: `+secret+`}]}}
+`, vars)
+		if ok && err != nil {
+			t.Errorf("%s: %v", secret, err)
+		}
+		if !ok && (err == nil || !strings.Contains(err.Error(), `destination "maintainer"`)) {
+			t.Errorf("%s: got %v", secret, err)
+		}
+	}
+}

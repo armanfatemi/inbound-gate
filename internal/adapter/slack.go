@@ -363,8 +363,8 @@ func (b *slackBuilder) attachments(at string, v any) {
 }
 
 // files delivers names, titles and any other text about shared files. The
-// name and title take the uploader's trust; previews, email headers and the
-// like may be anyone's words.
+// name and title take the uploader's trust, or that of a less trusted editor;
+// previews, email headers and the like may be anyone's words.
 func (b *slackBuilder) files(at string, v any, poster, posterID string, posterTrust envelope.Trust) {
 	if v == nil {
 		return
@@ -389,6 +389,13 @@ func (b *slackBuilder) files(at string, v any, poster, posterID string, posterTr
 			author, trust = user, b.s.userTrust(user, teamClaims(f), b.shared)
 			if user == poster {
 				author, trust = posterID, posterTrust
+			}
+			// Others can edit some files, title included.
+			editors, _ := f["editors"].([]any)
+			for _, e := range append([]any{f["editor"], f["last_editor"]}, editors...) {
+				if id := slackStr(e); id != "" && id != user {
+					trust = envelope.Lowest([]envelope.Trust{trust, b.s.userTrust(id, nil, b.shared)})
+				}
 			}
 		}
 		// The title of a linked document or a forwarded email was written

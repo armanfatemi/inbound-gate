@@ -405,6 +405,10 @@ func (b *gitlabBuilder) item(at string, m, changes map[string]any, actor int64) 
 		return
 	}
 	isNew := m["action"] == "open"
+	// An issue that is new and yet already updated was cloned or moved from
+	// another. Whoever clones one becomes its author and its last editor, and
+	// GitLab does not say who wrote the text. Merge requests have no copies.
+	copied := isNew && m["updated_by_id"] != nil && b.doc["object_kind"] != "merge_request"
 
 	// before is m as it was, as far as the editors go.
 	before := map[string]any{}
@@ -428,6 +432,9 @@ func (b *gitlabBuilder) item(at string, m, changes map[string]any, actor int64) 
 		{"target_branch", "updated_by_id", ""},
 	} {
 		now := writers(m, f.by, f.at, isNew)
+		if copied {
+			now = append(now, 0)
+		}
 		if changes[f.key] != nil {
 			now = append(now, actor)
 			c := object(changes[f.key])
