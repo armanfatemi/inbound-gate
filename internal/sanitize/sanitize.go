@@ -6,11 +6,16 @@
 // not judge whether visible text is malicious; that is not a job a
 // deterministic tool can do.
 //
-// Every rule applies everywhere, including inside markdown code blocks.
-// Exempting code would be safer for legitimate examples but unsafe overall:
-// an HTML comment that opens before a code fence hides the fence too, and
-// telling those cases apart needs a full markdown renderer. Over-removal is
-// reported in the modifications, so the consumer can see the text changed.
+// Comments, hidden and active elements and role tokens are removed inside
+// markdown code blocks too. Exempting code would be safer for legitimate
+// examples but unsafe overall: an HTML comment that opens before a code
+// fence hides the fence too. Over-removal is reported in the modifications,
+// so the consumer can see the text changed. The rules for definitions, text
+// attributes, fallback text and "<?" skip code, but only code that is
+// certain to be code (see codeRegions).
+//
+// Text that some renderers hide and others show, and that is common in
+// ordinary writing, is kept and reported as a signal (see signals.go).
 //
 // Steps repeat until the text stops changing, so removing one construct
 // cannot assemble another (for example a comment splitting a token).
@@ -49,13 +54,17 @@ const (
 	KindRoleTokens      = "role_tokens_removed"
 	KindBracketsEscaped = "angle_brackets_escaped"
 	KindTruncated       = "truncated"
+
+	// Signals: found and left in place. See signals.go.
+	KindUnrendered   = "unrendered_text_found"
+	KindLinkMismatch = "link_text_mismatch_found"
 )
 
 var kindOrder = []string{
 	KindInvalidUTF8, KindNormalized, KindControl, KindInvisible, KindBidi, KindTag, KindVariation,
 	KindHTMLComment, KindHiddenHTML, KindActiveHTML, KindMarkdownHidden, KindLinkTitles, KindEmptyLinks,
 	KindImageAlt, KindLinksDefanged, KindLinksRemoved, KindImagesRemoved, KindRoleTokens,
-	KindBracketsEscaped, KindTruncated,
+	KindBracketsEscaped, KindTruncated, KindUnrendered, KindLinkMismatch,
 }
 
 // Kinds returns every modification kind the sanitizer can report.
@@ -70,6 +79,8 @@ type Options struct {
 	Links      string // keep, defang or remove
 	Images     string // keep or remove
 	MaxChars   int    // 0 means no limit
+
+	code *codeCache // set by Clean
 }
 
 // FromConfig converts the config block to Options.
@@ -111,6 +122,7 @@ const maxRounds = 8
 // Clean sanitizes s.
 func Clean(s string, o Options) Result {
 	c := counts{}
+	o.code = &codeCache{}
 
 	// Bound the work: text far beyond the limit is cut before cleaning.
 	// Cleaning only removes text, so a generous margin keeps the result the
@@ -130,29 +142,33 @@ func Clean(s string, o Options) Result {
 		}
 	}
 
-	converged := false
-	for round := 0; round < maxRounds; round++ {
-		next := pass(s, o, c)
-		if next == s {
-			converged = true
-			break
-		}
-		s = next
-	}
-	if !converged {
-		s = neutralise(s, o, c)
-	}
+	s = settle(s, o, c)
 
 	truncated := preCut > 0
 	c.add(KindTruncated, preCut)
 	if o.MaxChars > 0 && utf8.RuneCountInString(s) > o.MaxChars {
 		cut, removed := truncate(s, o.MaxChars)
-		s = cut
 		truncated = true
 		c.add(KindTruncated, removed)
+		// The cut can hide text that was visible: a footnote whose reference
+		// is gone, for example.
+		s = settle(cut, o, c)
 	}
+	addSignals(s, o, c)
 
 	return Result{Text: s, Modifications: c.list(), Truncated: truncated}
+}
+
+// settle runs pass until the text stops changing.
+func settle(s string, o Options, c counts) string {
+	for round := 0; round < maxRounds; round++ {
+		next := pass(s, o, c)
+		if next == s {
+			return s
+		}
+		s = next
+	}
+	return neutralise(s, o, c)
 }
 
 // neutralise is the last resort for text that never settles: every angle
@@ -168,16 +184,24 @@ func neutralise(s string, o Options, c counts) string {
 // cleaning.
 const preCutFactor = 4
 
+// normalize is NFC without the joiners the library inserts into runs of more
+// than 30 combining marks. Those are not the author's, so they are not
+// reported as hidden characters.
+func normalize(s string) string {
+	return strings.ReplaceAll(norm.NFC.String(s), "\u034F", "")
+}
+
 // pass runs every step once.
 func pass(s string, o Options, c counts) string {
-	if n := norm.NFC.String(s); n != s {
+	s = cleanChars(s, c)
+	if n := normalize(s); n != s {
 		s = n
 		c.add(KindNormalized, 1)
 	}
-	s = cleanChars(s, c)
 	if o.HTML || o.Markdown || o.Links != "keep" || o.Images != "keep" || o.ImageAlt {
 		if o.HTML {
-			s = cleanHTML(s, c)
+			s = invisibleEntities(s, c)
+			s = cleanHTML(s, o, c)
 		}
 		s = cleanMarkdown(s, o, c)
 	}

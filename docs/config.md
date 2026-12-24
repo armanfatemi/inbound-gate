@@ -153,6 +153,22 @@ Invisible, bidirectional, tag and control characters are always removed and
 text is always NFC-normalised. Every change is reported per field in
 `modifications`; see [envelope.md](envelope.md) for the kinds.
 
+`markdown: true` also tells the sanitizer that the text is Markdown, so that a
+few rules (definitions, link titles, `title` attributes, `<?`) leave code alone.
+Set it to `false` for a source that sends raw HTML, where a code fence means
+nothing.
+
+Two kinds are signals. They report text that was kept, and `hidden_content` does
+not include them. On a source whose readers see rendered Markdown, such as
+GitHub, you can hold those events too:
+
+```yaml
+- name: unrendered-text
+  when: sanitize.unrendered_text_found > 0 || sanitize.link_text_mismatch_found > 0
+  action: quarantine
+  reason: text a reader of the rendered page would not see
+```
+
 ## sources
 
 ```yaml

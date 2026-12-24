@@ -133,6 +133,8 @@ const MODS = {
   role_tokens_removed: ["chat role token removed", "chat role tokens removed"],
   angle_brackets_escaped: ["angle brackets escaped (hostile input)", "angle brackets escaped (hostile input)"],
   truncated: ["character cut (length limit)", "characters cut (length limit)"],
+  unrendered_text_found: ["text some renderers hide, kept", "texts some renderers hide, kept"],
+  link_text_mismatch_found: ["link shows another address, kept", "links show another address, kept"],
 };
 
 // HIDDEN are the kinds that mean someone hid text from a human reader;
