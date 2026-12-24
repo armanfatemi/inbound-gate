@@ -130,7 +130,11 @@ source.
 - **Detector plug-ins** over HTTP or a local command, added through config,
   with time-outs and fail-open or fail-closed behaviour.
 - **Reliable delivery**: decisions are committed before the sender gets `202`;
-  signed delivery with retries; failures go to quarantine.
+  signed delivery with retries; failures go to quarantine. Each agent has its
+  own queue, so a dead one does not delay the others.
+- **Several agents**: a rule can choose which agent gets an event, each with
+  its own signing secret, so outsiders' text goes to an agent that can do
+  little. See [separate agents by trust](docs/threat-model.md#separate-agents-by-trust).
 - **Quarantine** you can list, inspect, release or drop from the CLI or an
   authenticated admin API.
 - **Web UI** (optional) on the admin listener: live events, what the policy

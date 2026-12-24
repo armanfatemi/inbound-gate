@@ -67,6 +67,7 @@ func TestParseCheckErrors(t *testing.T) {
 		{"ambiguous", two, "", "--source"},
 		{"unknown source", two, "c", `no github source "c"`},
 		{"generic source", serverConfig, "desk", `no github source "desk"`},
+		{"named destination", "destinations: {t: {url: 'http://t'}}\npolicy: {rules: [{name: r, action: deliver, to: t}]}\n", "", `gate check cannot use "to"`},
 		{"bad action", "policy: {default: allow}\n", "", "policy.default"},
 		{"bad trust", "sources: [{id: a, kind: github, github: {trusted_users: {x: boss}}}]\n", "", "trust level"},
 	} {

@@ -82,8 +82,9 @@ private. Name such accounts, and bots you trust, under
 The file has the format in [config.md](config.md). This mode uses `sanitize`,
 `detectors`, `policy`, `server.max_body_bytes` and one `github` source
 (`trusted_users`, `extra_structural`, `unmapped`, `sanitize`). It ignores the
-rest and reads none of its secrets, so a server's config works as it is. All of
-it is optional, but a config with no `policy` holds everything. The gate never
+rest and reads none of its secrets, so a server's config works as it is, with
+one exception: a rule with `to` is an error, because a run decides for one
+agent and cannot send the event to another. All of it is optional, but a config with no `policy` holds everything. The gate never
 picks up a config by itself; you have to name it.
 
 Detectors run on the runner. An `http` detector sends the sanitized text to the

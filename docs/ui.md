@@ -98,7 +98,7 @@ ask for confirmation on the page. Tabs show released and dropped events.
 **Sources & policy.** What the gate accepts and how it decides, read from
 the running config: each source's path, signature check, rate limit,
 cleaning settings and field mapping; the rules in order with their
-expressions; delivery and detector settings. Secrets and where they are
+expressions and destinations; delivery and detector settings. Secrets and where they are
 kept are never shown.
 
 ![Sources and policy page: each source's signature check, rate limit, cleaning and field mapping, and the policy rules in order](images/ui-sources.png)

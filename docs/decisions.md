@@ -68,11 +68,35 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Commit before acknowledging.** The decision, dedupe keys and outbox entry
   are written in one transaction before the sender gets 202. Storage failures
   answer 503 so the sender retries.
-- **Sequential delivery from a durable outbox.** One worker drains due
-  entries in order, which keeps ordering predictable and the load on the agent
-  bounded. Backoff starts at 1 s and doubles to at most 5 min, varied by up to 10% either way.
+- **Sequential delivery per destination, from a durable outbox.** Each
+  destination has at most one worker, which drains its due entries in order.
+  That keeps ordering predictable and the load on an agent bounded, and a dead
+  agent delays only its own events. One scheduler looks for work with one
+  index lookup per destination, so neither the number of goroutines nor the
+  number of queries grows with the queue. Backoff starts at 1 s and doubles to at most 5 min, varied by up to 10% either way.
   A 4xx other than 408, 425 and 429 is treated as a permanent refusal and goes
   to quarantine at once.
+- **The outbox stores a destination's name, never its URL or key.** Both are
+  looked up when sending, so a rotated secret or moved agent applies to queued
+  events, and an event whose destination is gone has nowhere to go but
+  quarantine. The database also holds no secrets this way, and an older gate
+  that opens it after a downgrade finds no URL to send such an event to.
+- **The envelope does not name its destination.** Consumers that decode
+  strictly refuse unknown fields. Separate secrets already stop an envelope
+  for one agent from being accepted by another.
+- **`Retry-After` can only lengthen a wait, up to 1 hour, and only for that
+  event.** The agent cannot make the gate retry faster than its own backoff,
+  nor park an event: attempts still count. It does not pause the whole
+  destination, so one event that always gets 503 cannot stall the rest.
+- **Redirects are never followed**, not even on the same host. A redirect to
+  another host would hand it a signed envelope, and after a 301, 302 or 303 an
+  HTTP client asks again without the body, which would count as delivered.
+- **A database error after the agent accepted an envelope does not send it
+  again.** The gate remembers the id and retries only the write. At shutdown,
+  open requests get 5 seconds to finish, for the same reason. A crash between
+  the two can still send twice: delivery is at least once.
+- **`gate check` refuses rules with `to`.** It decides for a single agent, and
+  answering "deliver" for an event meant for another would be wrong.
 - **A released event that fails delivery again goes back to held**, and an
   outbox entry whose move to quarantine fails is rescheduled, never left due.
 - **Detector failure overrides only delivery.** With `on_error: quarantine`, a
@@ -121,4 +145,5 @@ Choices the roadmap left to the builder, and the reasons for them.
 
 `gate_requests_total{source,outcome}`, `gate_decisions_total{source,action,rule}`,
 `gate_request_duration_seconds{source}`, `gate_delivery_attempts_total{result}`,
+`gate_destination_attempts_total{destination,result}`,
 `gate_outbox_depth`, `gate_detector_duration_seconds{detector,result}`.
