@@ -24,10 +24,10 @@ import (
 
 // quarantineFlags are the options of gate quarantine.
 type quarantineFlags struct {
-	status, source, eventType, rule string
-	olderThan, newerThan            time.Duration
-	limit                           int
-	all, yes, asJSON                bool
+	status, source, eventType, rule, to string
+	olderThan, newerThan                time.Duration
+	limit                               int
+	all, yes, asJSON                    bool
 
 	set map[string]bool // flags given on the command line
 }
@@ -45,7 +45,7 @@ func (f *quarantineFlags) check(sub string, ids []string) error {
 	}
 	// An empty filter would match everything. It usually comes from an
 	// unset shell variable, so refuse it.
-	for name, v := range map[string]string{"source": f.source, "type": f.eventType, "rule": f.rule} {
+	for name, v := range map[string]string{"source": f.source, "type": f.eventType, "rule": f.rule, "to": f.to} {
 		if f.set[name] && v == "" {
 			return bad("--%s is empty", name)
 		}
@@ -61,7 +61,7 @@ func (f *quarantineFlags) check(sub string, ids []string) error {
 	allowed := map[string][]string{
 		"list":    {"status", "source", "type", "rule", "older-than", "newer-than", "limit", "json"},
 		"show":    {},
-		"release": append([]string{"yes", "limit"}, filterFlags...),
+		"release": append([]string{"yes", "limit", "to"}, filterFlags...),
 		"drop":    append([]string{"yes", "limit"}, filterFlags...),
 	}
 	names, ok := allowed[sub]
@@ -118,13 +118,15 @@ func cmdQuarantine(ctx context.Context, args []string, stdout, stderr io.Writer)
 Usage:
   gate quarantine list [filters] [--status held|released|dropped|expired|all] [--json]
   gate quarantine show <envelope id>
-  gate quarantine release <envelope id>...
+  gate quarantine release <envelope id>... [--to <destination>]
   gate quarantine drop <envelope id>...
-  gate quarantine release|drop <filters> [--yes]
+  gate quarantine release <filters> [--to <destination>] [--yes]
+  gate quarantine drop <filters> [--yes]
 
 Filters: --source, --type, --rule, --older-than, --newer-than. Several must all match.
 With filters, release and drop only show what they would do; add --yes to do it.
 With ids they act at once.
+A released event goes to the destination list and show name, or to the one given with --to.
 
 Exit status: 0 all done, 1 nothing done, 2 usage error, 3 some events done and others not.`)
 	cfgPath := configFlag(fs)
@@ -133,6 +135,7 @@ Exit status: 0 all done, 1 nothing done, 2 usage error, 3 some events done and o
 	fs.StringVar(&f.source, "source", "", "only events from this source id")
 	fs.StringVar(&f.eventType, "type", "", "only events of this type, for example issues.opened")
 	fs.StringVar(&f.rule, "rule", "", "only events this policy rule decided (default: no rule matched)")
+	fs.StringVar(&f.to, "to", "", "for release: send to this name from destinations, or to default, the source's default")
 	fs.DurationVar(&f.olderThan, "older-than", 0, "only events held for longer than this, for example 72h")
 	fs.DurationVar(&f.newerThan, "newer-than", 0, "only events held for at most this long")
 	fs.IntVar(&f.limit, "limit", 50, "list: how many to show; release and drop: act on at most this many, oldest first (no limit unless set)")
@@ -154,6 +157,9 @@ Exit status: 0 all done, 1 nothing done, 2 usage error, 3 some events done and o
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		return err
+	}
+	if f.to != "" && f.to != config.DefaultDestination && cfg.Destinations[f.to] == nil {
+		return fmt.Errorf("--to: no destination %q in the config (destinations: %s)", f.to, strings.Join(append([]string{config.DefaultDestination}, cfg.DestinationNames()...), ", "))
 	}
 	st, err := store.Open(cfg.Storage.Path)
 	if err != nil {
@@ -181,13 +187,13 @@ Exit status: 0 all done, 1 nothing done, 2 usage error, 3 some events done and o
 			return nil
 		}
 		if !f.yes {
-			return quarantinePreview(stdout, sub, items)
+			return quarantinePreview(stdout, sub, f.to, items)
 		}
 		for _, q := range items {
 			ids = append(ids, q.EnvelopeID)
 		}
 	}
-	return quarantineAct(ctx, cfg, st, sub, ids, stdout, stderr)
+	return quarantineAct(ctx, cfg, st, sub, f.to, ids, stdout, stderr)
 }
 
 func quarantineList(ctx context.Context, st *store.Store, f *quarantineFlags, stdout io.Writer) error {
@@ -232,12 +238,20 @@ func quarantineList(ctx context.Context, st *store.Store, f *quarantineFlags, st
 
 func quarantineTable(w io.Writer, items []store.Quarantined) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ENVELOPE ID\tSTATUS\tSOURCE\tEVENT\tRULE\tHELD SINCE\tREASON")
+	fmt.Fprintln(tw, "ENVELOPE ID\tSTATUS\tSOURCE\tEVENT\tRULE\tDESTINATION\tHELD SINCE\tREASON")
 	for _, q := range items {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", q.EnvelopeID, q.Status, q.SourceID, printable(q.EventType), printable(q.Rule),
-			q.HeldSince().Local().Format(time.DateTime), printable(q.Reason))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", q.EnvelopeID, q.Status, q.SourceID, printable(q.EventType), printable(q.Rule),
+			destinationOf(q), q.HeldSince().Local().Format(time.DateTime), printable(q.Reason))
 	}
 	return tw.Flush()
+}
+
+// destinationOf is where a release without --to sends an event.
+func destinationOf(q store.Quarantined) string {
+	if q.Destination == "" {
+		return config.DefaultDestination
+	}
+	return printable(q.Destination)
 }
 
 // printable drops control characters, so a stored value cannot drive the
@@ -256,7 +270,7 @@ func quarantineShow(ctx context.Context, st *store.Store, id string, stdout io.W
 	if err != nil {
 		return friendlyStoreErr(err, id)
 	}
-	fmt.Fprintf(stdout, "status: %s\nrule: %s\nreason: %s\nheld since: %s\n\n", q.Status, printable(q.Rule), printable(q.Reason), q.HeldSince().Local().Format(time.DateTime))
+	fmt.Fprintf(stdout, "status: %s\nrule: %s\nreason: %s\ndestination: %s\nheld since: %s\n\n", q.Status, printable(q.Rule), printable(q.Reason), destinationOf(*q), q.HeldSince().Local().Format(time.DateTime))
 	if len(q.Envelope) == 0 {
 		fmt.Fprintln(stdout, "The stored text was deleted (quarantine.retention).")
 		return nil
@@ -273,8 +287,12 @@ func quarantineShow(ctx context.Context, st *store.Store, id string, stdout io.W
 
 const previewRows = 50
 
-func quarantinePreview(stdout io.Writer, sub string, items []store.Quarantined) error {
-	fmt.Fprintf(stdout, "Would %s %s:\n\n", sub, countEvents(len(items)))
+func quarantinePreview(stdout io.Writer, sub, to string, items []store.Quarantined) error {
+	where := ""
+	if to != "" {
+		where = " to " + to + ", whatever destination is listed"
+	}
+	fmt.Fprintf(stdout, "Would %s %s%s:\n\n", sub, countEvents(len(items)), where)
 	if err := quarantineTable(stdout, items[:min(len(items), previewRows)]); err != nil {
 		return err
 	}
@@ -293,7 +311,7 @@ func countEvents(n int) string {
 }
 
 // quarantineAct releases or drops each id and reports each result.
-func quarantineAct(ctx context.Context, cfg *config.Config, st *store.Store, sub string, ids []string, stdout, stderr io.Writer) error {
+func quarantineAct(ctx context.Context, cfg *config.Config, st *store.Store, sub, to string, ids []string, stdout, stderr io.Writer) error {
 	// With the UI on, record the action in its event history too.
 	logger := audit.New(false)
 	if cfg.UI.Enabled {
@@ -311,9 +329,14 @@ func quarantineAct(ctx context.Context, cfg *config.Config, st *store.Store, sub
 	if u := os.Getenv("USER"); u != "" {
 		by = "cli:" + u
 	}
-	act, done := g.Release, "Released"
+	done := "Released"
+	act := func(ctx context.Context, id string) (string, error) {
+		name, err := g.ReleaseTo(ctx, id, by, to)
+		return " to " + name, err
+	}
 	if sub == "drop" {
-		act, done = g.Drop, "Dropped"
+		done = "Dropped"
+		act = func(ctx context.Context, id string) (string, error) { return "", g.Drop(ctx, id, by) }
 	}
 
 	unique := make([]string, 0, len(ids))
@@ -329,7 +352,8 @@ func quarantineAct(ctx context.Context, cfg *config.Config, st *store.Store, sub
 		if ctx.Err() != nil {
 			break // interrupted: what is left counts as not done
 		}
-		if err := act(ctx, id, by); err != nil {
+		where, err := act(ctx, id)
+		if err != nil {
 			err = friendlyStoreErr(err, id)
 			if len(unique) == 1 {
 				return err
@@ -339,7 +363,7 @@ func quarantineAct(ctx context.Context, cfg *config.Config, st *store.Store, sub
 			continue
 		}
 		ok++
-		fmt.Fprintf(stdout, "%s %s\n", done, id)
+		fmt.Fprintf(stdout, "%s %s%s\n", done, id, where)
 	}
 	if ok > 0 && sub == "release" {
 		fmt.Fprintln(stdout, "A running gate delivers released events within a second or so.")

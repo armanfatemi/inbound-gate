@@ -1,0 +1,75 @@
+{
+  "type": "AgentSessionEvent",
+  "action": "prompted",
+  "createdAt": "2026-01-08T16:33:12.000Z",
+  "organizationId": "0a0a0a0a-1111-4111-8111-111111111111",
+  "oauthClientId": "c11e4700-1111-4111-8111-111111111111",
+  "appUserId": "a9e47000-1111-4111-8111-111111111111",
+  "agentSession": {
+    "id": "00000007-0000-4000-8000-000000000000",
+    "createdAt": "2026-01-08T16:33:12.000Z",
+    "updatedAt": "2026-01-08T16:33:12.000Z",
+    "archivedAt": null,
+    "creatorId": "a11ce000-1111-4111-8111-111111111111",
+    "appUserId": "a9e47000-1111-4111-8111-111111111111",
+    "organizationId": "0a0a0a0a-1111-4111-8111-111111111111",
+    "commentId": "c0000000-2222-4222-8222-222222222222",
+    "issueId": "155e0000-2222-4222-8222-222222222222",
+    "status": "awaitingInput",
+    "startedAt": null,
+    "endedAt": null,
+    "type": "commentThread",
+    "summary": null,
+    "sourceMetadata": null,
+    "url": "https://linear.app/acme/issue/ENG-123/fix-accessibility-on-checkout-page#agent-session-00000007",
+    "creator": {
+      "id": "a11ce000-1111-4111-8111-111111111111",
+      "name": "Alice Adams",
+      "email": "alice@example.com",
+      "avatarUrl": null,
+      "url": "https://linear.app/acme/profiles/alice"
+    },
+    "comment": {
+      "id": "c0000000-2222-4222-8222-222222222222",
+      "body": "@botcoder Please implement this",
+      "userId": "a11ce000-1111-4111-8111-111111111111",
+      "issueId": "155e0000-2222-4222-8222-222222222222"
+    },
+    "issue": {
+      "id": "155e0000-2222-4222-8222-222222222222",
+      "title": "Fix accessibility on checkout page",
+      "teamId": "7ea00000-2222-4222-8222-222222222222",
+      "team": {
+        "id": "7ea00000-2222-4222-8222-222222222222",
+        "key": "ENG",
+        "name": "Engineering"
+      },
+      "identifier": "ENG-123",
+      "url": "https://linear.app/acme/issue/ENG-123/fix-accessibility-on-checkout-page",
+      "description": "Make it screen-reader friendly"
+    }
+  },
+  "agentActivity": {
+    "id": "0000000d-0000-4000-8000-000000000000",
+    "createdAt": "2026-01-08T16:33:12.000Z",
+    "updatedAt": "2026-01-08T16:33:12.000Z",
+    "archivedAt": null,
+    "agentSessionId": "00000007-0000-4000-8000-000000000000",
+    "sourceCommentId": "0000000e-0000-4000-8000-000000000000",
+    "content": {
+      "type": "prompt",
+      "body": "Use the design system button."
+    },
+    "signal": null,
+    "userId": "b0b00000-1111-4111-8111-111111111111",
+    "user": {
+      "id": "b0b00000-1111-4111-8111-111111111111",
+      "name": "Bob Brown",
+      "email": "bob@example.com",
+      "avatarUrl": null,
+      "url": "https://linear.app/acme/profiles/bob"
+    }
+  },
+  "webhookTimestamp": 1767889992512,
+  "webhookId": "40000000-2222-4222-8222-222222222222"
+}

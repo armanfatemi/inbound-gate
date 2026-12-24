@@ -25,6 +25,13 @@ sources:
       trusted_users:               # override GitHub's author_association
         dependabot[bot]: collaborator
 
+# More agents, each with its own secret. A rule picks one with "to: maintainer".
+# Keep deliver.url your least privileged agent: released events go there.
+# destinations:
+#   maintainer:
+#     url: http://localhost:3001/events
+#     secret_env: MAINTAINER_AGENT_SECRET
+
 # Rules run in order; the first match decides. Anything no rule matches is
 # held in quarantine, where you can release it with `gate quarantine`.
 policy:

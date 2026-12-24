@@ -57,12 +57,22 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer) err
 			fmt.Fprintf(stdout, "Warning:   %s: %s\n", s.ID, tokenWarning)
 		}
 	}
-	fmt.Fprintf(stdout, "Deliver:   %s\n", cfg.Deliver.URL)
+	fmt.Fprintf(stdout, "Deliver:   %s\n", config.SafeURL(cfg.Deliver.URL))
+	for _, name := range cfg.DestinationNames() {
+		signing := "own signing secret"
+		if with := sharedSecret(cfg, name); len(with) > 0 {
+			signing = "SHARES a signing secret with " + strings.Join(with, ", ")
+		}
+		fmt.Fprintf(stdout, "  to %-21s %s (%s)\n", name, config.SafeURL(cfg.Destinations[name].URL), signing)
+	}
 	fmt.Fprintf(stdout, "Policy:    %d rules, default %s\n", len(cfg.Policy.Rules), cfg.Policy.Default)
 	for _, r := range cfg.Policy.Rules {
 		when := r.When
 		if when == "" {
 			when = "(always)"
+		}
+		if r.To != "" {
+			when += "  -> " + r.To
 		}
 		fmt.Fprintf(stdout, "  %-24s %-10s %s\n", r.Name, r.Action, when)
 	}
@@ -98,7 +108,7 @@ Examples:
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
 	headersFile := fs.String("headers", "", "file with request headers: a JSON object or 'Name: value' lines")
-	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; gitlab and slack payloads name their own event)")
+	event := fs.String("event", "", "GitHub event name, sets X-GitHub-Event (github sources; gitlab, slack and linear payloads name their own event)")
 	verify := fs.Bool("verify", false, "check the signature in the headers instead of skipping it")
 	expect := fs.String("expect", "", "exit with status 1 unless the action is this (deliver, drop, quarantine, rejected, handshake)")
 	asJSON := fs.Bool("json", false, "print only the envelope as JSON")
@@ -155,7 +165,7 @@ Examples:
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(out.Envelope)
 	} else {
-		printTestResult(stdout, src, out, *verify)
+		printTestResult(stdout, cfg, src, out, *verify)
 	}
 	if *expect != "" && *expect != action {
 		return fmt.Errorf("expected %s, got %s", *expect, action)
@@ -166,7 +176,7 @@ Examples:
 	return nil
 }
 
-func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify bool) {
+func printTestResult(w io.Writer, cfg *config.Config, src *config.Source, out gate.Outcome, verify bool) {
 	sig := "skipped (use --verify to check it)"
 	if verify {
 		sig = "verified"
@@ -191,6 +201,13 @@ func printTestResult(w io.Writer, src *config.Source, out gate.Outcome, verify b
 		reason = "-"
 	}
 	fmt.Fprintf(tw, "decision:\t%s, rule %q, reason: %s\n", strings.ToUpper(string(e.Policy.Action)), e.Policy.Rule, reason)
+	if out.Destination != "" {
+		url := src.DeliverURL
+		if d := cfg.Destinations[out.Destination]; d != nil {
+			url = d.URL
+		}
+		fmt.Fprintf(tw, "destination:\t%s (%s)\n", out.Destination, config.SafeURL(url))
+	}
 	for _, d := range e.Detectors {
 		if d.Error != "" {
 			fmt.Fprintf(tw, "detector:\t%s failed: %s\n", d.Detector, d.Error)
@@ -272,7 +289,7 @@ Example:
 	cfgPath := configFlag(fs)
 	sourceID := fs.String("source", "", "source id from the config (required)")
 	payload := fs.String("payload", "", "file with the request body (required; - for stdin)")
-	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones; not used for gitlab and slack")
+	event := fs.String("event", "", "event name: X-GitHub-Event for github sources, or the event_type header for generic ones; not used for gitlab, slack and linear")
 	target := fs.String("url", "", "gate base URL (default: from server.listen)")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -291,6 +308,10 @@ Example:
 	body, err := readInput(*payload)
 	if err != nil {
 		return err
+	}
+	verifier := auth.ForSource(src)
+	if s, ok := verifier.(auth.Stamper); ok {
+		body = s.Stamp(body, time.Now())
 	}
 	base := *target
 	if base == "" {
@@ -313,6 +334,8 @@ Example:
 		req.Header.Set("Idempotency-Key", randomID())
 	case config.KindSlack:
 		// The signature headers are all it needs.
+	case config.KindLinear:
+		req.Header.Set("Linear-Delivery", randomID())
 	default:
 		if *event != "" && src.EventType.Header != "" {
 			req.Header.Set(src.EventType.Header, *event)
@@ -322,7 +345,7 @@ Example:
 		}
 	}
 	// Last, so nothing above can replace a signed header.
-	if s, ok := auth.ForSource(src).(auth.Signer); ok {
+	if s, ok := verifier.(auth.Signer); ok {
 		s.SignRequest(req.Header, body, "msg_"+randomID(), time.Now())
 	}
 	resp, err := http.DefaultClient.Do(req)

@@ -44,6 +44,12 @@ type Signer interface {
 	SignRequest(h http.Header, body []byte, id string, now time.Time)
 }
 
+// Stamper is a verifier whose sender writes the sending time into the body.
+// Stamp returns body with that time set to now. Used by gate send.
+type Stamper interface {
+	Stamp(body []byte, now time.Time) []byte
+}
+
 // StandardWebhooks verifies the symmetric (v1) signatures of
 // standardwebhooks.com. Secrets are the decoded keys.
 type StandardWebhooks struct {

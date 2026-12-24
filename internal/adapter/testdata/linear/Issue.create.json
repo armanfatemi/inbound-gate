@@ -1,0 +1,73 @@
+{
+  "action": "create",
+  "actor": {
+    "id": "a11ce000-1111-4111-8111-111111111111",
+    "name": "Alice Adams",
+    "email": "alice@example.com",
+    "avatarUrl": null,
+    "url": "https://linear.app/acme/profiles/alice",
+    "type": "user"
+  },
+  "createdAt": "2026-01-08T16:33:12.000Z",
+  "data": {
+    "id": "155e0000-2222-4222-8222-222222222222",
+    "createdAt": "2026-01-08T16:33:12.000Z",
+    "updatedAt": "2026-01-08T16:33:12.000Z",
+    "archivedAt": null,
+    "number": 123,
+    "title": "Fix accessibility on checkout page",
+    "priority": 2,
+    "estimate": null,
+    "sortOrder": -12.5,
+    "prioritySortOrder": -3.25,
+    "slaType": "all",
+    "addedToTeamAt": "2026-01-08T16:33:12.000Z",
+    "labelIds": [
+      "1abe1000-2222-4222-8222-222222222222"
+    ],
+    "teamId": "7ea00000-2222-4222-8222-222222222222",
+    "previousIdentifiers": [],
+    "creatorId": "a11ce000-1111-4111-8111-111111111111",
+    "stateId": "57a7e000-2222-4222-8222-222222222222",
+    "reactionData": [],
+    "priorityLabel": "High",
+    "botActor": null,
+    "identifier": "ENG-123",
+    "url": "https://linear.app/acme/issue/ENG-123/fix-accessibility-on-checkout-page",
+    "subscriberIds": [
+      "a11ce000-1111-4111-8111-111111111111"
+    ],
+    "creator": {
+      "id": "a11ce000-1111-4111-8111-111111111111",
+      "name": "Alice Adams",
+      "email": "alice@example.com",
+      "avatarUrl": null,
+      "url": "https://linear.app/acme/profiles/alice"
+    },
+    "state": {
+      "id": "57a7e000-2222-4222-8222-222222222222",
+      "color": "#bec2c8",
+      "name": "Todo",
+      "type": "unstarted"
+    },
+    "team": {
+      "id": "7ea00000-2222-4222-8222-222222222222",
+      "key": "ENG",
+      "name": "Engineering"
+    },
+    "labels": [
+      {
+        "id": "1abe1000-2222-4222-8222-222222222222",
+        "color": "#eb5757",
+        "name": "a11y"
+      }
+    ],
+    "description": "Make it screen-reader friendly",
+    "descriptionData": "{\"type\":\"doc\",\"content\":[]}"
+  },
+  "type": "Issue",
+  "organizationId": "0a0a0a0a-1111-4111-8111-111111111111",
+  "url": "https://linear.app/acme/issue/ENG-123/fix-accessibility-on-checkout-page",
+  "webhookTimestamp": 1767889992512,
+  "webhookId": "40000000-2222-4222-8222-222222222222"
+}

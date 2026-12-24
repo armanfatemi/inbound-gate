@@ -129,6 +129,8 @@ source.
 - **Slack adapter** for the Events API: messages, mentions, edits, files and
   link previews, with trust you assign to member, app and workspace ids. See
   [slack.md](docs/slack.md).
+- **Linear adapter** for agent sessions, issues, comments and projects, with
+  trust you assign to user and workspace ids. See [linear.md](docs/linear.md).
 - **Secret rotation** without downtime for every source.
 - **Sanitizer** for HTML comments and hidden elements, invisible,
   bidirectional and tag characters, chat-template tokens, hidden Markdown, and
@@ -139,7 +141,11 @@ source.
 - **Detector plug-ins** over HTTP or a local command, added through config,
   with time-outs and fail-open or fail-closed behaviour.
 - **Reliable delivery**: decisions are committed before the sender gets `202`;
-  signed delivery with retries; failures go to quarantine.
+  signed delivery with retries; failures go to quarantine. Each agent has its
+  own queue, so a dead one does not delay the others.
+- **Several agents**: a rule can choose which agent gets an event, each with
+  its own signing secret, so outsiders' text goes to an agent that can do
+  little. See [separate agents by trust](docs/threat-model.md#separate-agents-by-trust).
 - **Quarantine** you can list, inspect, release or drop, one event or many at
   once, from the CLI, or one at a time through an authenticated admin API.
   Optional alerts to Slack or any HTTP endpoint when events are held (metadata
@@ -160,6 +166,7 @@ source.
 - [Configuration reference](docs/config.md)
 - [GitLab](docs/gitlab.md): creating the webhook and what the agent receives
 - [Slack](docs/slack.md): creating the app and what the agent receives
+- [Linear](docs/linear.md): agent sessions and other webhooks, with example rules
 - [GitHub Actions](docs/github-actions.md): gating an agent that runs in a workflow
 - [Web UI](docs/ui.md): enabling it, security, and adding a page
 - [Envelope contract](docs/envelope.md) and its [JSON Schema](envelope/schema.json)

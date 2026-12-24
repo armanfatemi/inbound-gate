@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/armanfatemi/inbound-gate/internal/config"
 	"github.com/armanfatemi/inbound-gate/internal/history"
 	"github.com/armanfatemi/inbound-gate/internal/store"
 )
@@ -172,6 +173,7 @@ type quarantineState struct {
 	HeldSince   time.Time `json:"held_since"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	HasOriginal bool      `json:"has_original"`
+	Destination string    `json:"destination,omitempty"` // where a release sends it; empty for the default
 }
 
 func (s *Server) getEvent(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +192,7 @@ func (s *Server) getEvent(w http.ResponseWriter, r *http.Request) {
 	}{Detail: d}
 	if d.EnvelopeID != "" {
 		if q, err := s.opts.Store.GetQuarantine(r.Context(), d.EnvelopeID); err == nil {
-			out.Quarantine = &quarantineState{Status: q.Status, Reason: q.Reason, HeldSince: q.HeldSince(), UpdatedAt: q.UpdatedAt, HasOriginal: len(q.Original) > 0}
+			out.Quarantine = &quarantineState{Status: q.Status, Reason: q.Reason, HeldSince: q.HeldSince(), UpdatedAt: q.UpdatedAt, HasOriginal: len(q.Original) > 0, Destination: q.Destination}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -309,6 +311,8 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, done string, fn fun
 		writeJSON(w, http.StatusOK, map[string]string{"status": done})
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no quarantined event with that id")
+	case errors.Is(err, config.ErrNoDestination):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotHeld):
 		writeError(w, http.StatusConflict, "this event was already released or dropped, or has expired")
 	default:

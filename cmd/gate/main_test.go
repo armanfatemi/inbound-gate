@@ -648,6 +648,41 @@ policy:
 	waitFor(t, "delivery", func() bool { return ag.count() == 1 })
 }
 
+// validate, test and send work for a linear source. The saved payload's time
+// is long past, so send has to put in the current one.
+func TestLinearCommands(t *testing.T) {
+	ag := newTestAgent(t)
+	dir := t.TempDir()
+	t.Setenv("LINEAR_WEBHOOK_SECRET", "linear-secret")
+	t.Setenv("GATE_DELIVERY_SECRET", "dsec")
+	path := writeFile(t, dir, "l.yaml", `
+server: {listen: "127.0.0.1:0", admin_listen: "127.0.0.1:0"}
+storage: {path: `+filepath.Join(dir, "gate.db")+`}
+deliver: {url: "`+ag.srv.URL+`", secret_env: GATE_DELIVERY_SECRET}
+sources:
+  - {id: linear, kind: linear, secret_env: LINEAR_WEBHOOK_SECRET}
+policy:
+  rules:
+    - {name: sessions, when: 'event.type == "agent_session.created" && !hidden_content', action: deliver}
+`)
+	payload := "../../internal/adapter/testdata/linear/AgentSessionEvent.created.json"
+
+	if code, out, errOut := runCmd(t, "validate", "--config", path); code != 0 || !strings.Contains(out, "/in/linear") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCmd(t, "test", "--config", path, "--source", "linear", "--payload", payload, "--expect", "deliver"); code != 0 || !strings.Contains(out, "promptContext") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	base, _, stop, _ := startServe(t, path)
+	defer stop()
+	for _, want := range []string{"accepted", "duplicate"} {
+		if code, out, errOut := runCmd(t, "send", "--config", path, "--url", base, "--source", "linear", "--payload", payload); code != 0 || !strings.Contains(out, "200 OK") || !strings.Contains(out, want) {
+			t.Fatalf("%d %q %q", code, out, errOut)
+		}
+	}
+	waitFor(t, "delivery", func() bool { return ag.count() == 1 })
+}
+
 // Every scheme, end to end: gate send signs with either secret of a
 // rotation and a running gate accepts it.
 func TestSendEverySchemeToRunningGate(t *testing.T) {

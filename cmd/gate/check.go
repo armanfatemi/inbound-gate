@@ -96,14 +96,14 @@ Run the agent only on 0. See docs/github-actions.md.`)
 	if err := writeEnvelope(out, env); err != nil {
 		return err
 	}
-	d := newCheckDecision(env)
+	d := newCheckDecision(res)
 	if *summary != "" {
 		if err := appendFile(*summary, d.summary(env, *cfgPath)); err != nil {
 			return err
 		}
 	}
-	if _, err := fmt.Fprintf(stdout, "action=%s\nrule=%s\nreason=%s\nmin-trust=%s\nenvelope-path=%s\ndeliver=%t\n",
-		d.action, d.rule, d.reason, d.minTrust, out, d.action == envelope.ActionDeliver); err != nil {
+	if _, err := fmt.Fprintf(stdout, "action=%s\nrule=%s\nreason=%s\nmin-trust=%s\nenvelope-path=%s\ndeliver=%t\ndestination=%s\n",
+		d.action, d.rule, d.reason, d.minTrust, out, d.action == envelope.ActionDeliver, d.destination); err != nil {
 		return err
 	}
 	if d.action != envelope.ActionDeliver {
@@ -128,18 +128,21 @@ type checkDecision struct {
 	action       envelope.Action
 	rule, reason string
 	minTrust     envelope.Trust
+	destination  string // which agent the policy chose; empty unless delivered
 }
 
-func newCheckDecision(env *envelope.Envelope) checkDecision {
+func newCheckDecision(res gate.Outcome) checkDecision {
+	env := res.Envelope
 	trusts := make([]envelope.Trust, 0, len(env.Untrusted))
 	for _, f := range env.Untrusted {
 		trusts = append(trusts, f.Author.Trust)
 	}
 	d := checkDecision{
-		action:   env.Policy.Action,
-		rule:     oneLine(env.Policy.Rule),
-		reason:   oneLine(env.Policy.Reason),
-		minTrust: envelope.Lowest(trusts),
+		action:      env.Policy.Action,
+		rule:        oneLine(env.Policy.Rule),
+		reason:      oneLine(env.Policy.Reason),
+		minTrust:    envelope.Lowest(trusts),
+		destination: res.Destination,
 	}
 	// Evaluation errors can quote the values a rule looked at.
 	if strings.HasPrefix(d.reason, "policy error:") {
@@ -183,6 +186,7 @@ func (d checkDecision) summary(env *envelope.Envelope, cfgPath string) string {
 		{"Action", string(d.action)},
 		{"Rule", d.rule},
 		{"Reason", d.reason},
+		{"Destination", d.destination},
 		{"Event", env.Event.Type},
 		{"Lowest author trust", string(d.minTrust)},
 		{"Untrusted fields", fmt.Sprint(len(env.Untrusted))},

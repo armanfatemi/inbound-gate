@@ -28,7 +28,7 @@ type attackCase struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	Pattern     string          `json:"pattern"`
-	Source      string          `json:"source"` // "" = github, "slack" or "gitlab"
+	Source      string          `json:"source"` // "" = github, or "slack", "linear" or "gitlab"
 	Event       string          `json:"event"`
 	Payload     json.RawMessage `json:"payload"`
 	Raw         string          `json:"raw"`
@@ -127,7 +127,7 @@ func TestAttackCorpus(t *testing.T) {
 	}
 	dbPath := filepath.Join(t.TempDir(), "gate.db")
 	yaml := strings.NewReplacer("http://localhost:3000/events", agentSrv.URL, "path: gate.db", "path: "+dbPath).Replace(string(raw))
-	env := map[string]string{"GITHUB_WEBHOOK_SECRET": corpusWebhookSecret, "SLACK_SIGNING_SECRET": corpusWebhookSecret, "GITLAB_SIGNING_TOKEN": glSigning, "GATE_DELIVERY_SECRET": corpusDeliverySecret}
+	env := map[string]string{"GITHUB_WEBHOOK_SECRET": corpusWebhookSecret, "SLACK_SIGNING_SECRET": corpusWebhookSecret, "LINEAR_WEBHOOK_SECRET": corpusWebhookSecret, "GITLAB_SIGNING_TOKEN": glSigning, "GATE_DELIVERY_SECRET": corpusDeliverySecret}
 	cfg, err := config.Parse([]byte(yaml), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +173,13 @@ func TestAttackCorpus(t *testing.T) {
 						delete(headers, "webhook-signature")
 					}
 				}
+				if c.Source == "linear" {
+					source = "linear"
+					sent, headers = linearRequest(corpusWebhookSecret, body, delivery, time.Now().Add(time.Duration(attempt)*time.Second))
+					if c.Signature == "tampered" {
+						sent = append(sent, ' ')
+					}
+				}
 				attempt++
 				req, _ := http.NewRequest(http.MethodPost, srv.URL+"/in/"+source, bytes.NewReader(sent))
 				req.Header.Set("Content-Type", "application/json")
@@ -197,7 +204,7 @@ func TestAttackCorpus(t *testing.T) {
 			if strings.Count(auditBuf.String(), "\n") == auditBefore {
 				t.Fatal("no audit record")
 			}
-			if status != http.StatusAccepted {
+			if status != http.StatusAccepted && status != http.StatusOK {
 				if c.Expect.Reason != "" && !strings.Contains(out["error"], strings.Fields(c.Expect.Reason)[0]) {
 					t.Errorf("error %q, want it to mention %q", out["error"], c.Expect.Reason)
 				}

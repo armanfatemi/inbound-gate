@@ -134,7 +134,11 @@ func TestQuarantineBulk(t *testing.T) {
 		t.Fatal(statuses(t, st))
 	}
 	// Released events are queued oldest first.
-	due, err := st.Due(context.Background(), time.Now().Add(time.Second), 10)
+	lanes, err := st.Lanes(context.Background())
+	if err != nil || len(lanes) != 1 {
+		t.Fatalf("%+v %v", lanes, err)
+	}
+	due, err := st.Due(context.Background(), lanes[0].Lane, time.Now().Add(time.Second), 10)
 	if err != nil || len(due) != 3 || due[0].EnvelopeID != "env_0" || due[1].EnvelopeID != "env_2" || due[2].EnvelopeID != "env_4" {
 		t.Fatalf("%+v %v", due, err)
 	}

@@ -1,0 +1,28 @@
+{
+  "action": "create",
+  "actor": {
+    "id": "a11ce000-1111-4111-8111-111111111111",
+    "name": "Alice Adams",
+    "email": "alice@example.com",
+    "avatarUrl": null,
+    "url": "https://linear.app/acme/profiles/alice",
+    "type": "user"
+  },
+  "createdAt": "2026-01-08T16:33:12.000Z",
+  "data": {
+    "id": "1abe1000-2222-4222-8222-222222222222",
+    "createdAt": "2026-01-08T16:33:12.000Z",
+    "updatedAt": "2026-01-08T16:33:12.000Z",
+    "archivedAt": null,
+    "name": "a11y",
+    "description": "Accessibility",
+    "color": "#eb5757",
+    "teamId": "7ea00000-2222-4222-8222-222222222222",
+    "creatorId": "a11ce000-1111-4111-8111-111111111111",
+    "isGroup": false
+  },
+  "type": "IssueLabel",
+  "organizationId": "0a0a0a0a-1111-4111-8111-111111111111",
+  "webhookTimestamp": 1767889992512,
+  "webhookId": "40000000-2222-4222-8222-222222222222"
+}

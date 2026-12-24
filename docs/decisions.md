@@ -59,6 +59,19 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **A merge request's last commit message is dropped**, not delivered. Its
   author is unverified, so it would make `min_trust` of every merge request
   `unknown`.
+- **Linear trust needs proof of who wrote the text.** Anyone in a workspace can
+  edit an issue, and an update names its actor but not the author of each text.
+  So a title or description has an author only in the event that creates it.
+  Otherwise a trusted person who changes a priority would vouch for text someone
+  else put there.
+- **Linear's own ids are configured.** Only agent events say which app they are
+  for, so `own_app` names it for the others.
+- **Structural values from Linear are matched by form.** Each key has one
+  (UUID, time, single word), so free text cannot pass even where Linear's schema
+  only says "string". Issue addresses lose their title part.
+- **Linear's tolerance is one minute, and configurable.** That is what Linear
+  advises. Its docs do not say whether a retry has a new time, so the limit can
+  be raised, but not beyond what replay detection covers.
 - **Handshakes are an adapter result, not a special source.** An adapter may
   return a reply instead of an event. The gate sends it only for a verified
   request, as `text/plain`, and writes one audit line. The web UI's history
@@ -99,6 +112,8 @@ Choices the roadmap left to the builder, and the reasons for them.
   send two byte-identical bodies within the dedupe window.
   Standard Webhooks also signs a message id; it joins that hash, so two events
   with the same body in the same second stay two events.
+  Linear puts the sending time in the body; it is left out of the hash, so a
+  retry is recognised even with a new time and a new delivery id.
 - **A shared token does not make a source verified.** `source.verified` has
   always meant that a signature over the body matched, and agents and policies
   rely on that. Token sources get `verified: false` and the additional
@@ -117,13 +132,45 @@ Choices the roadmap left to the builder, and the reasons for them.
 - **Rate limits are per client address**, checked before the signature, so an
   unsigned flood spends the flooder's budget, not the real sender's.
 - **Commit before acknowledging.** The decision, dedupe keys and outbox entry
-  are written in one transaction before the sender gets 202. Storage failures
+  are written in one transaction before the sender gets 202 (200 for Linear, which counts any other status as a
+  failure). Storage failures
   answer 503 so the sender retries.
-- **Sequential delivery from a durable outbox.** One worker drains due
-  entries in order, which keeps ordering predictable and the load on the agent
-  bounded. Backoff starts at 1 s and doubles to at most 5 min, varied by up to 10% either way.
+- **Sequential delivery per destination, from a durable outbox.** Each
+  destination has at most one worker, which drains its due entries in order.
+  That keeps ordering predictable and the load on an agent bounded, and a dead
+  agent delays only its own events. One scheduler looks for work with one
+  index lookup per destination, so neither the number of goroutines nor the
+  number of queries grows with the queue. Backoff starts at 1 s and doubles to
+  at most 5 min, varied by up to 10% either way.
   A 4xx other than 408, 425 and 429 is treated as a permanent refusal and goes
   to quarantine at once.
+- **The outbox stores a destination's name, never its URL or key.** Both are
+  looked up when sending, so a rotated secret or moved agent applies to queued
+  events, and an event whose destination is gone has nowhere to go but
+  quarantine. The database also holds no secrets this way, and an older gate
+  that opens it after a downgrade finds no URL to send such an event to.
+- **The envelope does not name its destination.** Consumers that decode
+  strictly refuse unknown fields. Separate secrets already stop an envelope
+  for one agent from being accepted by another.
+- **`Retry-After` can only lengthen a wait, up to 1 hour, and only for that
+  event.** The agent cannot make the gate retry faster than its own backoff,
+  nor park an event: attempts still count. It does not pause the whole
+  destination, so one event that always gets 503 cannot stall the rest.
+- **Redirects are never followed**, not even on the same host. A redirect to
+  another host would hand it a signed envelope, and after a 301, 302 or 303 an
+  HTTP client asks again without the body, which would count as delivered.
+- **A database error after the agent accepted an envelope does not send it
+  again.** The gate remembers the id and retries only the write. At shutdown,
+  open requests get 5 seconds to finish, for the same reason. A crash between
+  the two can still send twice: delivery is at least once.
+- **`gate check` reports the destination and does not judge it.** It accepts a
+  server's config without its secrets, and cannot know which agent the workflow
+  runs. The `destination` output lets the workflow decide.
+- **An event whose address left the config is held, not redirected.** This
+  covers `deliver.url` too: sending queued events to the old address could
+  reach a host that is someone else's by now, and the new one may be an agent
+  with other rights than the policy had in mind. A release is a person's choice,
+  so it goes to the current address.
 - **A released event that fails delivery again goes back to held**, and an
   outbox entry whose move to quarantine fails is rescheduled, never left due.
 - **Detector failure overrides only delivery.** With `on_error: quarantine`, a
@@ -194,6 +241,7 @@ Choices the roadmap left to the builder, and the reasons for them.
 
 `gate_requests_total{source,outcome}`, `gate_decisions_total{source,action,rule}`,
 `gate_request_duration_seconds{source}`, `gate_delivery_attempts_total{result}`,
+`gate_destination_attempts_total{destination,result}`,
 `gate_outbox_depth`, `gate_detector_duration_seconds{detector,result}`,
 `gate_quarantine_held`, `gate_quarantine_oldest_age_seconds`,
 `gate_notifications_total{target,result}`.

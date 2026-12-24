@@ -19,13 +19,15 @@ If you deploy the gate, you still have to:
    public should not also hold credentials that can push code, send email or
    read private data without a human in the loop. This "lethal trifecta" of
    private data, untrusted content and a way to send data out is the condition
-   for the published exfiltration attacks. The gate cannot break it for you.
+   for the published exfiltration attacks. The gate cannot break it for you,
+   but it can help you split the work: see
+   [Separate agents by trust](#separate-agents-by-trust).
 3. **Verify the envelope signature** on every delivery, before reading
    anything in it.
 
 ## What the gate is for
 
-The gate sits between event sources (GitHub, GitLab, Slack, or any signed JSON
+The gate sits between event sources (GitHub, GitLab, Slack, Linear, or any signed JSON
 webhook through the generic adapter) and an agent. It is a boundary of a narrow kind:
 it makes sure that what reaches the agent is authentic, fresh, cleaned and
 labelled, and that a policy you wrote, not the payload, decides what reaches
@@ -47,10 +49,44 @@ the agent at all.
 | Authored text posing as metadata | Adapters split each payload into `event.structural` (values the provider generated, such as numbers, ids and logins) and `untrusted` (anything a person typed, including issue titles, branch names and commit messages). Hidden characters are removed from structural values as well, and reported. Unknown GitHub fields are dropped. |
 | Trust confusion | Each field carries its own author and trust. `min_trust` is the lowest trust among all fields, so a maintainer's text never lends trust to an outsider's comment on it. For GitLab, someone who labels, merges or edits another person's text does not lend it their trust either. |
 | Unreviewed events | Anything no rule matches goes to quarantine (`policy.default: quarantine`). Errors while evaluating a rule also quarantine. |
-| Lost events | Decisions are committed to SQLite before the sender gets 202; delivery is retried with backoff and failed deliveries land in quarantine. |
+| Lost events | Decisions are committed to SQLite before the sender gets 202 (200 for Linear); delivery is retried with backoff and failed deliveries land in quarantine. |
 
 The [attack corpus](../testdata/attacks) has a fixture for each of these,
 modelled on published attacks, and runs in CI.
+
+## Separate agents by trust
+
+The most useful thing a policy can do is decide **which** agent sees an
+event. With named [destinations](config.md#destinations), events written only
+by maintainers can go to an agent that may push code, and everyone else's to
+one that can do little more than label an issue. An instruction hidden in an
+outsider's issue may still fool the restricted agent, but that agent has
+nothing worth stealing and no way to do much harm.
+
+What makes this hold:
+
+- **A secret per destination.** The gate signs each envelope with the secret
+  of the destination it is for, looked up when it is sent. If the restricted
+  agent is taken over, its secret does not let it forge an envelope the
+  maintainer agent accepts, or replay one of its own there. With a shared
+  secret it could do both; `gate validate` and the start-up log say when
+  secrets are shared.
+- **No fallback.** If a destination disappears from the config, its queued and
+  held events stay in quarantine. They are never sent to the default or signed
+  with another secret.
+- **No redirects.** An agent cannot pass its envelopes on to another host by
+  answering with a redirect.
+
+What it does not do:
+
+- It routes by who wrote the text, not by whether the text is safe. A
+  maintainer can paste an attacker's words, and an account can be stolen.
+- It does not keep the agents apart. If the restricted agent can write
+  somewhere the privileged one reads (a comment, a label, a shared file), that
+  text reaches the privileged agent as if it were trusted.
+- Releasing an event that a rule held sends it to the source's default
+  destination. Make the default the least privileged agent, or choose with
+  `gate quarantine release --to`.
 
 ## What this does not stop
 
@@ -102,11 +138,20 @@ modelled on published attacks, and runs in CI.
 - **Slack content outside the event.** Earlier messages in a thread, file
   contents and linked pages are not in the envelope. An agent that reads them
   through the Slack API gets text the gate has not cleaned or labelled.
+- **Guests, other agents and API keys in a Linear workspace.** Linear events do
+  not mark guests or agents, so `linear.workspace_trust` covers them too. A
+  script that uses a person's API key writes as that person.
+- **Text mixed by Linear.** `promptContext` in an agent session is one string
+  with text by many people. The gate labels all of it `unknown` and cannot tell
+  a workspace's guidance from an imitation of it in an issue. Use the separate
+  fields.
+- **Captured Linear requests, if `linear.tolerance` is raised.** One that never
+  reached the gate can be delivered for that long. One that did is a duplicate.
 - **A compromised or malicious source.** If the provider itself, or someone
   holding the webhook secret, sends a crafted payload with valid signatures,
   structural values can lie. Trust comes from the provider's own fields (for
-  GitHub, `author_association` and your `trusted_users`; for GitLab and Slack, only
-  the ids in your config).
+  GitHub, `author_association` and your `trusted_users`; for GitLab, Slack
+  and Linear, only the ids in your config).
 - **Trusted authors.** A maintainer's account can be compromised, and a
   maintainer can paste untrusted text. Trust levels describe who wrote the text,
   not whether it is safe.
@@ -123,8 +168,9 @@ GitHub / sender ──signed──▶ gate ──signed envelope──▶ agent 
                                                          be least-privilege)
 ```
 
-Secrets: one webhook secret per source (two while it is being rotated), one delivery secret shared with the
-agent, and an optional admin token. All come from environment variables or
+Secrets: one webhook secret per source (two while it is being rotated), one
+delivery secret shared with each agent (destinations without their own use the
+default one), and an optional admin token. All come from environment variables or
 files, never from the config file. Rotate the delivery secret with
 `previous_secret_env`: the gate signs with both while consumers move over.
 Rotate a source's webhook secret with its own `previous_secret_env` or

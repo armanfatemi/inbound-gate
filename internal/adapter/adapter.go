@@ -76,6 +76,8 @@ func ForSource(src *config.Source) (Adapter, error) {
 		return newSlack(src), nil
 	case config.KindGitLab:
 		return newGitLab(src), nil
+	case config.KindLinear:
+		return newLinear(src), nil
 	}
 	return nil, fmt.Errorf("adapter: unknown kind %q", src.Kind)
 }

@@ -10,6 +10,7 @@ environment variable (`*_env`) or a file (`*_file`) that holds them.
 server:   { ... }    # listeners and request limits
 storage:  { ... }    # SQLite file for dedupe, delivery queue and quarantine
 deliver:  { ... }    # where envelopes go, and how they are signed
+destinations: { ... } # optional: more agents, chosen by policy rules
 audit:    { ... }    # decision log
 sanitize: { ... }    # cleaning defaults for every source
 sources:  [ ... ]    # one entry per webhook sender
@@ -46,7 +47,81 @@ Durations use Go syntax: `500ms`, `10s`, `5m`, `72h`.
 | `secret_env` / `secret_file` | required | Delivery secret, shared with the agent, for `X-Gate-Signature`. |
 | `previous_secret_env` | none | During rotation the gate signs with both secrets. |
 | `timeout` | `10s` | Per attempt. |
+| `concurrency` | `1` | How many envelopes each destination is sent at once, 1 to 64. With 1, an agent handles one envelope at a time and they arrive in order. Above 1 the gate sends groups of up to this many, **and order is no longer kept**. |
 | `max_attempts` | `8` | Then the envelope moves to quarantine. Retries back off from 1 s, doubling, up to 5 min. A 4xx other than 408, 425 and 429 goes to quarantine at once. |
+
+Each agent has its own queue, so a slow or dead one delays only its own
+events. An agent is a named destination (below) or, without a name, a URL:
+sources that share a `deliver.url` share a queue. Within a queue, events go
+out in the order they arrived; one waiting for a retry does not hold up the
+ones behind it.
+
+An agent that answers 429 or 503 with `Retry-After` (seconds or an HTTP
+date) sets the wait before the next attempt at that event, if it is longer
+than the gate's own back-off. The gate waits at most 1 hour, and the attempt
+still counts toward `max_attempts`.
+
+Redirects are not followed: an envelope goes to the configured URL or
+nowhere. A 3xx answer counts as a failed attempt, so configure the final URL.
+
+## destinations
+
+Optional. Named agents that a policy rule can pick with `to`:
+
+```yaml
+deliver:
+  url: http://restricted-agent:3000/events    # the default: your least privileged agent
+  secret_env: GATE_DELIVERY_SECRET
+destinations:
+  maintainer:
+    url: http://maintainer-agent:3000/events
+    secret_env: MAINTAINER_AGENT_SECRET       # its own secret
+policy:
+  rules:
+    - name: maintainers
+      when: trust_at_least(min_trust, "collaborator")
+      action: deliver
+      to: maintainer
+    - name: outside-issues
+      when: event.type == "issues.opened"
+      action: deliver                         # no "to": the default
+```
+
+| Key | Default | |
+|---|---|---|
+| `url` | required | The agent endpoint. |
+| `secret_env` / `secret_file` | the `deliver` secret | This agent's delivery secret. Give each agent its own: whoever holds a secret can forge envelopes for every agent that accepts it. `gate validate` says when two destinations share one, and the gate warns at start-up. |
+| `previous_secret_env` | none | As in `deliver`, for rotating this destination's own secret. |
+| `timeout` | `deliver.timeout` | Per attempt. |
+
+Names use lowercase letters, digits, `-` and `_`. `default` is taken: it
+stands for the `deliver` block and any source's `deliver.url`. `max_attempts`
+and `concurrency` come from `deliver`.
+
+**The default matters.** An event that a rule held has no destination yet.
+Releasing it sends it to its source's default, whoever wrote it, unless you
+pick another: `gate quarantine release <id> --to NAME`. So let the default be
+the least privileged agent. The web UI and the admin API have no such choice;
+use the command for that.
+
+Two kinds of held event do remember a destination and go back to it on
+release: one whose delivery failed there, and one the policy would have
+delivered there if a detector had not failed. `gate quarantine list` and
+`show` say where a release goes; `--to default` picks the default instead.
+
+**Changing destinations.** Events remember a destination's name. Its URL and
+secret are read from the config in use when the event is sent, so a new URL or
+a rotated secret applies to queued and held events too. If a config change
+takes away the place an event is bound for, the gate does not guess:
+
+| Change | Queued events | Held events |
+|---|---|---|
+| A named destination is removed or renamed | Move to quarantine: `destination "x" is no longer in the config` | A release is refused until you put the name back or use `--to` |
+| `deliver.url` or a source's `deliver.url` changes | Move to quarantine: `its source's delivery address was changed or removed...` | A release goes to the new address |
+| A source is removed | Delivered if they are for `deliver.url`, otherwise quarantine | A release is refused unless they are for `deliver.url`; use `--to` |
+
+So let the queue drain before you move the default agent (`gate_outbox_depth`
+is 0), or release the events afterwards.
 
 ## audit
 
@@ -80,7 +155,7 @@ text is always NFC-normalised. Every change is reported per field in
 ```yaml
 sources:
   - id: github                # URL path /in/github; lowercase letters, digits, - and _
-    kind: github              # github, gitlab, slack or generic
+    kind: github              # github, gitlab, slack, linear or generic
     secret_env: GITHUB_WEBHOOK_SECRET
     allow_ips: []             # optional CIDR allow-list
     rate_limit: {per_second: 20, burst: 100}
@@ -423,6 +498,107 @@ unknown author. `app_rate_limited` arrives as an event of that type.
 them form-encoded, and the gate answers 415. Socket Mode does not use
 webhooks, so it cannot go through the gate.
 
+### Linear sources
+
+For [Linear's webhooks](https://linear.app/developers/webhooks), including
+[agent sessions](https://linear.app/developers/agent-interaction). See
+[linear.md](linear.md) for setting it up and for example rules.
+
+```yaml
+  - id: linear
+    kind: linear
+    secret_env: LINEAR_WEBHOOK_SECRET  # the webhook's signing secret
+    linear:
+      trusted_users:              # by user id; wins over workspace_trust
+        b5ea5f1f-8adc-4f52-b4bd-ab4e84cf51ba: member
+      workspace_trust:            # everyone else in a workspace, by organizationId
+        dc844923-f9a4-40a3-825c-dea7747e57d6: contributor
+      own_app:                    # this agent's app user id and OAuth client id
+        - a9e47000-1111-4111-8111-111111111111
+      tolerance: 1m               # default; how old webhookTimestamp may be
+    unmapped: drop                # drop (default for linear) or untrusted
+```
+
+**Built in.** The signature (`Linear-Signature` over the raw body), then the
+age of `webhookTimestamp` in that signed body. A request without a readable one
+is refused; the `Linear-Timestamp` header is not signed and not used. The clock
+may be at most a minute behind Linear's, whatever `tolerance` is. `tolerance`
+must be at least a minute shorter than `storage.dedupe_window`, so that a
+replay is always recognised. [linear.md](linear.md#late-events-and-retries)
+says when to raise it.
+
+The delivery id is `Linear-Delivery`. An event is also recognised by its signed
+body without `webhookTimestamp`, so a retry with a new time and a new id is
+still a duplicate. The gate answers Linear with `200` instead of `202`, because
+Linear counts any other status as a failure.
+
+**Event types** are the payload's `type` in lower case with underscores, a dot
+and its `action`: `issue.create`, `issue.update`, `issue.remove`,
+`comment.create`, `project_update.create`, `issue_label.create`,
+`reaction.create`, `issue_sla.breached`. Agent sessions are
+`agent_session.created` and `agent_session.prompted`. The unsigned
+`Linear-Event` header is not used.
+
+**Trust.** Linear sends no role with an event, so nobody is trusted until you
+say so. Names and emails are never used. A person gets their level in
+`trusted_users`, otherwise the workspace's in `workspace_trust`, otherwise
+`external`. `workspace_trust` includes guests and other agents, because events
+do not mark them. The person who triggered an event (`actor`) lends trust to a
+text only if the event shows that they wrote it:
+
+| Text | Author |
+|---|---|
+| Title, name, description and content of an issue, project, label, document or initiative, and the body of a project or initiative update, in its `create` event | The creator, if they are also the actor |
+| The same in any later event | `unknown`: others may have edited it, and the event does not say who |
+| A comment's body, now (`data.body`) and before an edit (`updatedFrom.body`) | The commenter. If someone else posted or edited it, the lower trust of the two |
+| Any of these, if the event shows it came from an integration, an app or an external user, or is synced with another service | The external user, `external`; or `unknown` if there is none. Never `trusted_users` or `workspace_trust` |
+| An issue made from a comment or a template | `unknown` |
+| Other old values in `updatedFrom` | `unknown` |
+| `agentActivity.content.body`: what someone wrote in the session | Who wrote it, by `trusted_users` only |
+| `agentSession.comment.body`, `previousComments[n].body` and other comments inside an event | The commenter, by `trusted_users` only: these do not say whether they came from outside |
+| `agentSession.issue.title` and `.description`, `guidance[n].body` | `unknown`: the event names no author |
+| `promptContext` | Always `unknown`: one string with text by many people |
+| Names of teams, labels, states, projects and cycles inside an event; `quotedText`; emoji names | `unknown`: members choose these |
+
+People's names and emails are left out. In `promptContext`, Linear's
+`<title>...</title>` and `<user id="...">...</user>` are rewritten with braces,
+as `{title}...{/title}`; the sanitizer would otherwise remove them as a hidden
+element and a chat role, and report hidden content in every session.
+
+**Structural values** are ids (`data.id`, `actor.id`, `organizationId`,
+`agentSession.id` and so on), `identifier` (`ENG-123`), team keys, times,
+numbers, and fixed words such as `data.state.type`, `data.health`,
+`data.integrationSourceType`, `agentSession.status` and `agentActivity.signal`.
+A value that does not have the exact form Linear documents for its key is not
+used. An issue's address contains its title, so `url` keeps only the fixed part:
+`https://linear.app/acme/issue/ENG-123`. Other addresses are left out. The gate
+adds:
+
+| Value | |
+|---|---|
+| `event.from_bot` | An app or integration triggered the event or wrote the comment. Always present. Linear may describe an agent as an ordinary user, so `false` does not prove a person. |
+| `event.from_this_app` | The agent itself did. Always present. For comments and project updates, also when someone else edits or resolves the agent's own. Outside agent events it is only ever `true` if `own_app` is set. |
+| `event.changed` | Names of the properties an update changed, such as `["title", "updatedAt"]`. Present for events with `data`. |
+
+An agent that comments where it also listens would trigger itself. Set
+`own_app` and drop its events first:
+
+```yaml
+    - name: own-events
+      when: source.kind == "linear" && event.structural["event.from_this_app"] == true
+      action: drop
+```
+
+Other values are present only when Linear sends them, and a rule that reads a
+missing key quarantines the event, so test for it first:
+`"agentActivity.signal" in event.structural && ...`. `sender` is empty for
+Linear; use `event.structural["actor.id"]`.
+
+**Other events** (cycles, customers, notifications and so on) work the same
+way, with `unknown` authors. Free-form data such as `metadata` and
+`syncedWith` is dropped; `unmapped: untrusted` delivers its text with an
+unknown author.
+
 ### Generic sources
 
 For any sender that signs JSON with an HMAC, or that can at least send a
@@ -604,6 +780,7 @@ policy:
     - name: outside-issues
       when: event.type == "issues.opened"
       action: deliver
+      to: triage               # optional: a name from destinations
       redact: ["issue.body"]   # deliver with these fields' text removed; * and [*] allowed
 ```
 
@@ -700,7 +877,8 @@ after about two seconds; later ones are collected and sent together once per
 count and the first few events (50 in `json`, 10 in `slack`).
 
 Alerts carry metadata only: envelope id, source, event type, rule, reason,
-lowest trust and time. A `json` alert looks like this
+lowest trust and time, and for `delivery_failed` the `destination` (a name from
+`destinations`, or `default`). A `json` alert looks like this
 (only one of its 50 events shown):
 
 ```json
@@ -749,12 +927,15 @@ gate quarantine show env_01M9F00JWY4374Q1VQ7ZJQ7FBW
 gate quarantine drop --rule hidden-content --older-than 72h         # shows what it would do
 gate quarantine drop --rule hidden-content --older-than 72h --yes   # does it
 gate quarantine release env_01M9... env_01M9...                     # ids act at once
+gate quarantine release --rule outside-issues --to triage --yes     # to another destination
 ```
 
 The filters are `--source`, `--type`, `--rule`, `--older-than` and
 `--newer-than`; an event must match all that are given. `release` and `drop`
 with filters only preview until you add `--yes`; `--all` selects every held
-event. Releases are queued oldest first. An event that went to quarantine
+event. Releases are queued oldest first. Each goes to
+the destination in the list, or all go to the one given with `--to`: a name
+from [destinations](#destinations), or `default`. An event that went to quarantine
 because its delivery failed has the rule that delivered it, so after an agent
 outage `--rule <your deliver rule>` finds those without touching the ones
 another rule held.
