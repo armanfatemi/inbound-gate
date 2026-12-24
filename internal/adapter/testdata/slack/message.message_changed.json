@@ -1,0 +1,86 @@
+{
+  "token": "verification-token-not-a-secret",
+  "team_id": "T0HOME0001",
+  "context_team_id": "T0HOME0001",
+  "context_enterprise_id": null,
+  "api_app_id": "A0AGENT001",
+  "event": {
+    "type": "message",
+    "subtype": "message_changed",
+    "hidden": true,
+    "channel": "C0GENERAL1",
+    "channel_type": "channel",
+    "ts": "1760000006.000100",
+    "event_ts": "1760000006.000100",
+    "message": {
+      "type": "message",
+      "user": "U0ALICE001",
+      "team": "T0HOME0001",
+      "text": "Ship it on Tuesday",
+      "ts": "1760000005.000100",
+      "client_msg_id": "5c9b1f0e-0c5e-4a4c-9d3a-222222222222",
+      "blocks": [
+        {
+          "type": "rich_text",
+          "block_id": "b1",
+          "elements": [
+            {
+              "type": "rich_text_section",
+              "elements": [
+                {
+                  "type": "text",
+                  "text": "Ship it on Tuesday"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "edited": {
+        "user": "U0ALICE001",
+        "ts": "1760000006.000000"
+      },
+      "source_team": "T0HOME0001",
+      "user_team": "T0HOME0001"
+    },
+    "previous_message": {
+      "type": "message",
+      "user": "U0ALICE001",
+      "team": "T0HOME0001",
+      "text": "Ship it on Monday",
+      "ts": "1760000005.000100",
+      "client_msg_id": "5c9b1f0e-0c5e-4a4c-9d3a-222222222222",
+      "blocks": [
+        {
+          "type": "rich_text",
+          "block_id": "b1",
+          "elements": [
+            {
+              "type": "rich_text_section",
+              "elements": [
+                {
+                  "type": "text",
+                  "text": "Ship it on Monday"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "type": "event_callback",
+  "event_id": "Ev0CHANGED1",
+  "event_time": 1760000000,
+  "authorizations": [
+    {
+      "enterprise_id": null,
+      "team_id": "T0HOME0001",
+      "user_id": "U0AGENT001",
+      "is_bot": true,
+      "is_enterprise_install": false
+    }
+  ],
+  "is_ext_shared_channel": false,
+  "event_context": "4-eyJldCI6Im1lc3NhZ2UifQ"
+}

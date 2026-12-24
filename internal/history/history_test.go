@@ -530,3 +530,12 @@ func TestExpiredEventLosesItsText(t *testing.T) {
 		t.Fatalf("%+v %v", page, err)
 	}
 }
+
+// Endpoint checks are in the audit log but are not events.
+func TestHandshakeIsNotAnEvent(t *testing.T) {
+	r := &Recorder{in: make(chan item, 1)}
+	r.Add(audit.Record{Stage: audit.StageHandshake, Source: "slack"})
+	if len(r.in) != 0 || r.Dropped() != 0 {
+		t.Fatal("handshake was recorded")
+	}
+}

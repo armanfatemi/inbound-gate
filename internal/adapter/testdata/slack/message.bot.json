@@ -1,0 +1,83 @@
+{
+  "token": "verification-token-not-a-secret",
+  "team_id": "T0HOME0001",
+  "context_team_id": "T0HOME0001",
+  "context_enterprise_id": null,
+  "api_app_id": "A0AGENT001",
+  "event": {
+    "type": "message",
+    "user": "U0CIBOT001",
+    "bot_id": "B0CIBOT001",
+    "app_id": "A0CIBOT001",
+    "team": "T0HOME0001",
+    "text": "Build failed",
+    "ts": "1760000003.000100",
+    "event_ts": "1760000003.000100",
+    "channel": "C0GENERAL1",
+    "channel_type": "channel",
+    "bot_profile": {
+      "id": "B0CIBOT001",
+      "app_id": "A0CIBOT001",
+      "name": "CI",
+      "team_id": "T0HOME0001",
+      "deleted": false,
+      "updated": 1700000000,
+      "icons": {
+        "image_36": "https://example.com/i.png"
+      }
+    },
+    "blocks": [
+      {
+        "type": "header",
+        "block_id": "h",
+        "text": {
+          "type": "plain_text",
+          "text": "Build failed on main",
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "block_id": "s",
+        "text": {
+          "type": "mrkdwn",
+          "text": "Commit by <@U0ALICE001>: fix &lt;b&gt;",
+          "verbatim": false
+        },
+        "fields": [
+          {
+            "type": "mrkdwn",
+            "text": "*Duration*"
+          },
+          {
+            "type": "mrkdwn",
+            "text": "4m"
+          }
+        ],
+        "accessory": {
+          "type": "button",
+          "action_id": "retry",
+          "text": {
+            "type": "plain_text",
+            "text": "Retry"
+          },
+          "value": "run-1"
+        }
+      }
+    ]
+  },
+  "type": "event_callback",
+  "event_id": "Ev0BOTMSG01",
+  "event_time": 1760000000,
+  "authorizations": [
+    {
+      "enterprise_id": null,
+      "team_id": "T0HOME0001",
+      "user_id": "U0AGENT001",
+      "is_bot": true,
+      "is_enterprise_install": false
+    }
+  ],
+  "is_ext_shared_channel": false,
+  "event_context": "4-eyJldCI6Im1lc3NhZ2UifQ"
+}

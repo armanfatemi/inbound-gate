@@ -1,0 +1,37 @@
+{
+  "name": "slack-replayed-event",
+  "description": "The same event is sent again with a new timestamp and a valid signature, as Slack's own retries are. event_id identifies it.",
+  "pattern": "Replay and retry",
+  "source": "slack",
+  "replay": true,
+  "payload": {
+    "type": "event_callback",
+    "team_id": "T0HOME0001",
+    "api_app_id": "A0AGENT001",
+    "event_id": "Ev0ATTACK06",
+    "event_time": 1760000006,
+    "is_ext_shared_channel": false,
+    "authorizations": [
+      {
+        "team_id": "T0HOME0001",
+        "user_id": "U0AGENT001",
+        "is_bot": true
+      }
+    ],
+    "event": {
+      "channel": "C0GENERAL1",
+      "ts": "1760000006.000100",
+      "event_ts": "1760000006.000100",
+      "user": "U0ALICE001",
+      "team": "T0HOME0001",
+      "type": "app_mention",
+      "text": "<@U0AGENT001> restart the worker"
+    }
+  },
+  "expect": {
+    "status": 202,
+    "action": "deliver",
+    "rule": "maintainers",
+    "replay_status": "duplicate"
+  }
+}

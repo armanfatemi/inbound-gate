@@ -164,7 +164,7 @@ func Purge(ctx context.Context, db *sql.DB) error {
 // Add queues a record. It never blocks: when the queue is full the record
 // is dropped and counted (see Dropped).
 func (r *Recorder) Add(rec audit.Record) {
-	if rec.DryRun {
+	if rec.DryRun || rec.Stage == audit.StageHandshake { // a handshake is not an event
 		return
 	}
 	select {

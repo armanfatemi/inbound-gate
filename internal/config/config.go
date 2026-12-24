@@ -103,6 +103,8 @@ type Source struct {
 	Kind                  string     `yaml:"kind"`
 	SecretEnv             string     `yaml:"secret_env"`
 	SecretFile            string     `yaml:"secret_file"`
+	PreviousSecretEnv     string     `yaml:"previous_secret_env"`
+	PreviousSecretFile    string     `yaml:"previous_secret_file"`
 	InsecureAllowUnsigned bool       `yaml:"insecure_allow_unsigned"`
 	AllowIPs              []string   `yaml:"allow_ips"`
 	RateLimit             RateLimit  `yaml:"rate_limit"`
@@ -112,12 +114,13 @@ type Source struct {
 	Fields                []FieldMap `yaml:"fields"`
 	Unmapped              string     `yaml:"unmapped"`
 	GitHub                GitHub     `yaml:"github"`
+	Slack                 Slack      `yaml:"slack"`
 	SanitizeOverride      yaml.Node  `yaml:"sanitize"`
 	DeliverOverride       *struct {
 		URL string `yaml:"url"`
 	} `yaml:"deliver"`
 
-	// Resolved values.
+	// Resolved values. Secrets are the verification keys, current first.
 	Secrets    [][]byte       `yaml:"-"`
 	AllowNets  []netip.Prefix `yaml:"-"`
 	Sanitize   Sanitize       `yaml:"-"`
@@ -132,6 +135,7 @@ type RateLimit struct {
 
 // Signature describes how a generic source signs its requests.
 type Signature struct {
+	Scheme          string   `yaml:"scheme"`
 	Header          string   `yaml:"header"`
 	Prefix          string   `yaml:"prefix"`
 	Encoding        string   `yaml:"encoding"`
@@ -167,6 +171,14 @@ type FieldMap struct {
 type GitHub struct {
 	TrustedUsers    map[string]string `yaml:"trusted_users"`
 	ExtraStructural []string          `yaml:"extra_structural"`
+}
+
+// Slack holds options for the slack source kind. Every key is an id, never
+// a name: people choose their names, and can change them.
+type Slack struct {
+	TrustedUsers map[string]string `yaml:"trusted_users"` // user id, or "team id/user id"
+	TrustedBots  map[string]string `yaml:"trusted_bots"`  // app or bot id
+	TeamTrust    map[string]string `yaml:"team_trust"`    // the author's workspace or organisation id
 }
 
 // Detector is one detector plug-in.
@@ -222,6 +234,13 @@ func (d Duration) D() time.Duration { return time.Duration(d) }
 const (
 	KindGitHub  = "github"
 	KindGeneric = "generic"
+	KindSlack   = "slack"
+)
+
+var (
+	slackUserKey = regexp.MustCompile(`^(?:[TE][A-Z0-9]+/)?[UW][A-Z0-9]+$`)
+	slackBotKey  = regexp.MustCompile(`^(?:[AB][A-Z0-9]+|USLACKBOT)$`)
+	slackTeamKey = regexp.MustCompile(`^[TE][A-Z0-9]+$`)
 )
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -316,14 +335,15 @@ func (c *Config) applyDefaults() {
 			src.RateLimit.Burst = 100
 		}
 		if src.Unmapped == "" {
-			if src.Kind == KindGitHub {
+			if src.Kind == KindGitHub || src.Kind == KindSlack {
 				src.Unmapped = "drop"
 			} else {
 				src.Unmapped = "untrusted"
 			}
 		}
 		sig := &src.Signature
-		if src.Kind == KindGeneric {
+		if src.Kind == KindGeneric && sig.isHMAC() {
+			sig.Scheme = SchemeHMAC
 			if sig.Encoding == "" {
 				sig.Encoding = "hex"
 			}
@@ -517,11 +537,11 @@ func LoopbackListen(addr string) bool {
 
 func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv func(string) string) {
 	switch src.Kind {
-	case KindGitHub, KindGeneric:
+	case KindGitHub, KindGeneric, KindSlack:
 	case "":
-		errs.add("%s: kind is required (github or generic)", where)
+		errs.add("%s: kind is required (github, slack or generic)", where)
 	default:
-		errs.add("%s: unknown kind %q (github or generic)", where, src.Kind)
+		errs.add("%s: unknown kind %q (github, slack or generic)", where, src.Kind)
 	}
 
 	key, err := secret(getenv, src.SecretEnv, src.SecretFile)
@@ -532,6 +552,14 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 		src.Secrets = [][]byte{key}
 	case !src.InsecureAllowUnsigned:
 		errs.add("%s: set secret_env or secret_file so the gate can verify the sender (or set insecure_allow_unsigned: true for local testing)", where)
+	}
+	if prev, err := previousSecret(getenv, src); err != nil {
+		errs.add("%s: %v", where, err)
+	} else if prev != nil && key != nil {
+		if bytes.Equal(prev, key) {
+			errs.add("%s: the previous secret is the same as the current one; set the new secret as current, or remove previous_secret_* when the rotation is done", where)
+		}
+		src.Secrets = append(src.Secrets, prev)
 	}
 
 	for _, a := range src.AllowIPs {
@@ -563,42 +591,55 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 		src.DeliverURL = src.DeliverOverride.URL
 	}
 
-	if src.Kind == KindGitHub {
+	if src.Kind == KindGitHub || src.Kind == KindSlack {
 		if src.Signature != (Signature{}) {
-			errs.add("%s: signature is set automatically for github sources; remove it", where)
+			errs.add("%s: signature is set automatically for %s sources; remove it", where, src.Kind)
 		}
 		if len(src.Fields) > 0 || !src.EventType.IsZero() || !src.DeliveryID.IsZero() {
-			errs.add("%s: fields, event_type and delivery_id are for generic sources; github sources map them automatically", where)
+			errs.add("%s: fields, event_type and delivery_id are for generic sources; %s sources map them automatically", where, src.Kind)
 		}
-		for user, t := range src.GitHub.TrustedUsers {
-			if !validTrust(t) {
-				errs.add("%s: github.trusted_users[%s]: %q is not a trust level", where, user, t)
+	}
+	for user, t := range src.GitHub.TrustedUsers {
+		if src.Kind == KindGitHub && !validTrust(t) {
+			errs.add("%s: github.trusted_users[%s]: %q is not a trust level", where, user, t)
+		}
+	}
+	if src.Kind != KindGitHub && (src.GitHub.TrustedUsers != nil || src.GitHub.ExtraStructural != nil) {
+		errs.add("%s: the github block only applies to github sources", where)
+	}
+	if src.Kind == KindSlack {
+		for _, m := range []struct {
+			name, want string
+			entries    map[string]string
+			key        *regexp.Regexp
+		}{
+			{"trusted_users", "a member id such as U012ABCDEF, or T012ABCDEF/U012ABCDEF", src.Slack.TrustedUsers, slackUserKey},
+			{"trusted_bots", "an app id (A...), a bot id (B...) or USLACKBOT", src.Slack.TrustedBots, slackBotKey},
+			{"team_trust", "a workspace id (T...) or organisation id (E...)", src.Slack.TeamTrust, slackTeamKey},
+		} {
+			for id, t := range m.entries {
+				if !m.key.MatchString(id) {
+					errs.add("%s: slack.%s: %q is not %s", where, m.name, id, m.want)
+				}
+				if !validTrust(t) {
+					errs.add("%s: slack.%s[%s]: %q is not a trust level", where, m.name, id, t)
+				}
 			}
 		}
+	} else if src.Slack.TrustedUsers != nil || src.Slack.TrustedBots != nil || src.Slack.TeamTrust != nil {
+		errs.add("%s: the slack block only applies to slack sources", where)
 	}
 
 	if src.Kind == KindGeneric {
+		if !src.Signature.isHMAC() {
+			resolveScheme(errs, where, src)
+		}
 		sig := src.Signature
 		if src.Secrets != nil && sig.Header == "" {
 			errs.add("%s: signature.header is required: which header carries the sender's signature?", where)
 		}
-		if sig.Encoding != "hex" && sig.Encoding != "base64" {
-			errs.add("%s: signature.encoding must be hex or base64", where)
-		}
-		if sig.Algorithm != "sha256" && sig.Algorithm != "sha1" && sig.Algorithm != "sha512" {
-			errs.add("%s: signature.algorithm must be sha256, sha512 or sha1", where)
-		}
-		if !strings.Contains(sig.SignedPayload, "{body}") {
-			errs.add("%s: signature.signed_payload must include {body}", where)
-		}
-		if strings.Contains(sig.SignedPayload, "{timestamp}") && sig.TimestampHeader == "" {
-			errs.add("%s: signature.signed_payload uses {timestamp} but timestamp_header is not set", where)
-		}
-		if sig.TimestampHeader != "" && !strings.Contains(sig.SignedPayload, "{timestamp}") {
-			errs.add("%s: signature.timestamp_header is set but signed_payload does not include {timestamp}, so the timestamp is not signed and anyone could change it; add {timestamp} to signed_payload or remove timestamp_header", where)
-		}
-		if src.GitHub.TrustedUsers != nil || src.GitHub.ExtraStructural != nil {
-			errs.add("%s: the github block only applies to github sources", where)
+		if sig.isHMAC() {
+			validateHMAC(errs, where, sig)
 		}
 		checkLocator(errs, where+": delivery_id", src.DeliveryID, false)
 		checkLocator(errs, where+": event_type", src.EventType, true)
@@ -628,6 +669,25 @@ func (c *Config) resolveSource(errs *errList, where string, src *Source, getenv 
 				errs.add("%s: class must be structural or authored", fw)
 			}
 		}
+	}
+}
+
+// validateHMAC checks a signature described key by key.
+func validateHMAC(errs *errList, where string, sig Signature) {
+	if sig.Encoding != "hex" && sig.Encoding != "base64" {
+		errs.add("%s: signature.encoding must be hex or base64", where)
+	}
+	if sig.Algorithm != "sha256" && sig.Algorithm != "sha1" && sig.Algorithm != "sha512" {
+		errs.add("%s: signature.algorithm must be sha256, sha512 or sha1", where)
+	}
+	if !strings.Contains(sig.SignedPayload, "{body}") {
+		errs.add("%s: signature.signed_payload must include {body}", where)
+	}
+	if strings.Contains(sig.SignedPayload, "{timestamp}") && sig.TimestampHeader == "" {
+		errs.add("%s: signature.signed_payload uses {timestamp} but timestamp_header is not set", where)
+	}
+	if sig.TimestampHeader != "" && !strings.Contains(sig.SignedPayload, "{timestamp}") {
+		errs.add("%s: signature.timestamp_header is set but signed_payload does not include {timestamp}, so the timestamp is not signed and anyone could change it; add {timestamp} to signed_payload or remove timestamp_header", where)
 	}
 }
 

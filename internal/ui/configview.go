@@ -21,6 +21,8 @@ type sourceView struct {
 	Kind            string            `json:"kind"`
 	Path            string            `json:"path"`
 	Signed          bool              `json:"signed"`
+	TokenOnly       bool              `json:"token_only,omitempty"`
+	Rotating        bool              `json:"rotating,omitempty"` // a previous secret is accepted too
 	Signature       *signatureView    `json:"signature,omitempty"`
 	AllowIPs        []string          `json:"allow_ips"`
 	RateLimit       rateLimitView     `json:"rate_limit"`
@@ -28,6 +30,8 @@ type sourceView struct {
 	DeliverURL      string            `json:"deliver_url"`
 	Sanitize        sanitizeView      `json:"sanitize"`
 	TrustedUsers    map[string]string `json:"trusted_users,omitempty"`
+	TrustedBots     map[string]string `json:"trusted_bots,omitempty"`
+	TeamTrust       map[string]string `json:"team_trust,omitempty"`
 	ExtraStructural []string          `json:"extra_structural,omitempty"`
 	EventType       *locatorView      `json:"event_type,omitempty"`
 	DeliveryID      *locatorView      `json:"delivery_id,omitempty"`
@@ -35,8 +39,9 @@ type sourceView struct {
 }
 
 type signatureView struct {
+	Scheme          string `json:"scheme,omitempty"`
 	Header          string `json:"header"`
-	Algorithm       string `json:"algorithm"`
+	Algorithm       string `json:"algorithm,omitempty"`
 	Encoding        string `json:"encoding,omitempty"`
 	TimestampHeader string `json:"timestamp_header,omitempty"`
 	Tolerance       string `json:"tolerance,omitempty"`
@@ -151,7 +156,8 @@ func (s *Server) configView(w http.ResponseWriter, _ *http.Request) {
 
 func viewSource(src *config.Source) sourceView {
 	v := sourceView{
-		ID: src.ID, Kind: src.Kind, Path: "/in/" + src.ID, Signed: len(src.Secrets) > 0,
+		ID: src.ID, Kind: src.Kind, Path: "/in/" + src.ID, Signed: src.Signed(),
+		TokenOnly: src.TokenOnly(), Rotating: src.Rotating(),
 		AllowIPs:   nonNil(src.AllowIPs),
 		RateLimit:  rateLimitView{PerSecond: src.RateLimit.PerSecond, Burst: src.RateLimit.Burst},
 		Unmapped:   src.Unmapped,
@@ -169,10 +175,15 @@ func viewSource(src *config.Source) sourceView {
 		if v.Signed {
 			v.Signature = &signatureView{Header: "X-Hub-Signature-256", Algorithm: "sha256", Encoding: "hex"}
 		}
+	case config.KindSlack:
+		if v.Signed {
+			v.Signature = &signatureView{Header: "X-Slack-Signature", Algorithm: "sha256", Encoding: "hex", TimestampHeader: "X-Slack-Request-Timestamp", Tolerance: "5m"}
+		}
+		v.TrustedUsers, v.TrustedBots, v.TeamTrust = src.Slack.TrustedUsers, src.Slack.TrustedBots, src.Slack.TeamTrust
 	case config.KindGeneric:
 		sig := src.Signature
-		if v.Signed {
-			v.Signature = &signatureView{Header: sig.Header, Algorithm: sig.Algorithm, Encoding: sig.Encoding, TimestampHeader: sig.TimestampHeader}
+		if len(src.Secrets) > 0 {
+			v.Signature = &signatureView{Scheme: sig.Scheme, Header: sig.Header, Algorithm: sig.Algorithm, Encoding: sig.Encoding, TimestampHeader: sig.TimestampHeader}
 			if sig.Tolerance > 0 {
 				v.Signature.Tolerance = shortDuration(sig.Tolerance.D())
 			}

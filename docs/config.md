@@ -80,7 +80,7 @@ text is always NFC-normalised. Every change is reported per field in
 ```yaml
 sources:
   - id: github                # URL path /in/github; lowercase letters, digits, - and _
-    kind: github              # github or generic
+    kind: github              # github, slack or generic
     secret_env: GITHUB_WEBHOOK_SECRET
     allow_ips: []             # optional CIDR allow-list
     rate_limit: {per_second: 20, burst: 100}
@@ -91,8 +91,32 @@ sources:
 | Key | |
 |---|---|
 | `secret_env` / `secret_file` | Webhook secret. Required unless `insecure_allow_unsigned: true`, which logs a warning at start-up. |
+| `previous_secret_env` / `previous_secret_file` | The secret being rotated out. Requests made with either secret are accepted. See [Rotating a webhook secret](#rotating-a-webhook-secret). |
 | `allow_ips` | Requests from other addresses get 403. |
 | `rate_limit` | Token bucket per source **and client address**, checked before the signature, so unsigned floods from one address do not use up the real sender's budget. Over the limit gets 429 with `Retry-After`. Behind a proxy, set `server.trusted_proxies` or every request shares the proxy's budget. |
+
+### Rotating a webhook secret
+
+Every source kind, `github` included, can accept two secrets at once, so a
+secret can change without losing events:
+
+1. Move the secret in use to `previous_secret_env`, put the new one in
+   `secret_env`, and restart the gate. It now accepts both.
+2. Change the secret at the sender.
+3. When events signed with the old secret have stopped, retries included,
+   remove `previous_secret_env` and restart.
+
+```yaml
+    secret_env: GITHUB_WEBHOOK_SECRET
+    previous_secret_env: GITHUB_WEBHOOK_SECRET_OLD
+```
+
+If the sender generates the new secret itself, it may sign with both for a
+while (Stripe does); start at step 2 and do step 1 before that period ends.
+
+`gate validate` and the start-up log say while a rotation is active. The old
+secret works until you remove it, so if it leaked, finish quickly. The gate
+does not record which of the two secrets a request used.
 
 ### GitHub sources
 
@@ -122,9 +146,132 @@ member, `COLLABORATOR` → collaborator, `CONTRIBUTOR` → contributor,
     unmapped: drop              # drop (default for github) or untrusted
 ```
 
+### Slack sources
+
+For the [Slack Events API](https://docs.slack.dev/apis/events-api). See
+[slack.md](slack.md) for creating the Slack app.
+
+```yaml
+  - id: slack
+    kind: slack
+    secret_env: SLACK_SIGNING_SECRET   # the app's signing secret
+    slack:
+      team_trust:                 # by the author's workspace (T...) or organisation (E...)
+        T012ABCDEF: collaborator
+      trusted_users:              # by member id; wins over team_trust
+        U012ABCDEF: owner
+        T0PARTNER1/U034GHIJKL: contributor   # only when that member writes from that workspace
+      trusted_bots:               # by app id (A...) or bot id (B...)
+        A012ABCDEF: contributor
+    unmapped: drop                # drop (default for slack) or untrusted
+```
+
+**Built in.** The signature (`X-Slack-Signature` over
+`v0:{timestamp}:{body}`, at most 5 minutes old), the delivery id (`event_id`,
+so Slack's retries are recognised although each has a new timestamp) and the
+event type: `app_mention`, `message` or `message.<subtype>` such as
+`message.message_changed`. Slack's `url_verification` check is answered once
+its signature matches. It appears in the audit log with stage `handshake` and
+creates no event, so it also never matches a policy rule. A source with
+`insecure_allow_unsigned` accepts unsigned events but does not answer
+unsigned checks.
+
+**Trust.** Slack sends no role with a message, so nobody is trusted until you
+say so. Names are never used, since people choose them. For a person:
+
+1. An entry in `trusted_users` decides.
+2. Otherwise `team_trust` applies to every workspace the event names for the
+   author (`team`, `user_team`, `source_team`, `user_profile.team`) and the
+   lowest result counts. An unlisted workspace gives `external`. In a channel
+   shared with another organisation, `team` alone is not accepted as proof;
+   nor is it when the event does not say whether the channel is shared.
+3. With no workspace named, the author is `unknown`.
+
+`team_trust` includes guests of that workspace, because events do not mark
+them. The workspace that received the event (`team_id`) is never used for
+trust.
+
+Messages posted by an app, including those posted on behalf of a person, and
+messages from Slackbot (`USLACKBOT`) get the trust in `trusted_bots`, and
+otherwise `external`. They never get `team_trust` or `trusted_users`, because
+bots repeat text that others wrote.
+
+**Text** (`untrusted`) for `message` and `app_mention` events:
+
+| Field | Author |
+|---|---|
+| `event.text`, `event.blocks[n]`, `event.metadata`, `topic`, `purpose`, channel names | The sender |
+| `event.username`, `event.bot_profile.name`, `event.user_profile.*` names | The sender |
+| `event.files[n].name` and `.title` | Who uploaded the file. `unknown` for linked documents and forwarded email |
+| Other text about a file, such as `preview` | `unknown` |
+| `event.attachments[n].*` | Always `unknown`: link previews and quoted messages are other people's words |
+| The same under `event.message` (after an edit), `event.previous_message` (before it, or deleted) and `event.root` (the start of the thread) | The author of that message |
+
+- **Blocks.** Slack sends a person's message twice, as `text` and as `blocks`.
+  When both say the same, apart from formatting marks and white space, only
+  `event.text` is delivered and `event.blocks_match_text` is `true`. When they
+  differ it is `false` and both are delivered, one field per block, because
+  Slack shows people the blocks and the text may not have been seen by anyone.
+  Any block type is read, including ones the gate does not know. Block ids,
+  action ids and styles are left out.
+- **Slack's notation is decoded** before cleaning: `&lt;`, `&gt;` and `&amp;`
+  are unescaped, `<!here>` becomes `@here`, and `<!subteam^S1>` and
+  `<!date^...>` become `{!subteam^S1}` and `{!date^...}`. Without this the
+  sanitizer would miss escaped tokens and take `<!here>` for an HTML comment.
+  Mentions (`<@U012ABCDEF>`) and links (`<https://...|label>`) stay as they are.
+  An HTML comment someone types as text is removed, as for every source.
+- **File contents are not in the event.** The agent gets ids in
+  `event.files.id`. Anything it then downloads has not passed through the gate.
+
+**Structural values**, where the event has them: `team_id`, `api_app_id`,
+`event_id`, `event_time`, `is_ext_shared_channel`, `authorizations.team_id`,
+`authorizations.user_id`; and under `event.`: `subtype`, `user`, `channel`,
+`channel_type`, `ts`, `event_ts`, `thread_ts`, `deleted_ts`, `team`,
+`user_team`, `source_team`, `bot_id`, `app_id`, `hidden`, `client_msg_id`,
+`edited.*`, `bot_profile.id` and `bot_profile.app_id`. The gate adds:
+
+| Value | |
+|---|---|
+| `event.from_bot` | An app or Slackbot sent the message. Always present. |
+| `event.from_this_app` | The app this event was sent to also wrote the message. For edits and deletions, the message that changed. Always present. |
+| `event.blocks_match_text` | See above. Present when a message has both. |
+
+An agent that posts where it also listens would trigger itself. Drop its own
+messages first:
+
+```yaml
+    - name: own-messages
+      when: source.kind == "slack" && event.structural["event.from_this_app"] == true
+      action: drop
+```
+
+Other values are present only when Slack sends them, and a rule that reads a
+missing key quarantines the event, so test for it first:
+`"event.thread_ts" in event.structural && ...`. `sender` is empty for Slack;
+use `event.structural["event.user"]`.
+
+**Other event types** (reactions, joins and so on) keep only these structural
+values. Set `unmapped: untrusted` to also get their remaining text with an
+unknown author. `app_rate_limited` arrives as an event of that type.
+
+**Not supported:** slash commands, buttons, shortcuts and modals. Slack sends
+them form-encoded, and the gate answers 415. Socket Mode does not use
+webhooks, so it cannot go through the gate.
+
 ### Generic sources
 
-For any sender that signs JSON with an HMAC.
+For any sender that signs JSON with an HMAC, or that can at least send a
+secret token. `signature.scheme` picks how requests are checked:
+
+| `scheme` | For | Other `signature` keys |
+|---|---|---|
+| `hmac` (default) | An HMAC in a header, described key by key as below. | `header` (required), `prefix`, `encoding`, `algorithm`, `timestamp_header`, `signed_payload`, `tolerance` |
+| `standard-webhooks` | [Standard Webhooks](https://www.standardwebhooks.com/), used by OpenAI, GitLab, Svix and others. | `tolerance` (default `5m`) |
+| `stripe` | The [`Stripe-Signature`](https://docs.stripe.com/webhooks) header. | `tolerance` (default `5m`) |
+| `token` | A static secret in a header. **Weaker**; see [Token sources](#token-sources). | `header` (required), `prefix` |
+
+A setting that contradicts the scheme is a config error. Ready-made settings
+for some providers are [below](#settings-for-common-providers).
 
 ```yaml
   - id: helpdesk
@@ -157,8 +304,8 @@ For any sender that signs JSON with an HMAC.
 ```
 
 Replay protection remembers each event by its delivery id and by a hash of
-the signed timestamp and body for `storage.dedupe_window`. A sender that signs
-no timestamp cannot be told apart from a replay when it sends a byte-identical
+the signed timestamp, signed message id (`standard-webhooks` only) and body for `storage.dedupe_window`. A sender that signs
+neither timestamp nor id cannot be told apart from a replay when it sends a byte-identical
 body twice, so the second is treated as a duplicate; have such senders sign a
 timestamp or include an event id in the body.
 
@@ -166,6 +313,92 @@ Paths use dots and `[*]` for every element of a list. In an authored field
 with `[*]`, `author_path` and `trust_path` are read from the same element.
 Use `author` for a fixed author. Trust levels, lowest to highest: `unknown`,
 `external`, `contributor`, `collaborator`, `member`, `owner`.
+
+#### Standard Webhooks
+
+- The gate reads `webhook-id`, `webhook-timestamp` and `webhook-signature`,
+  or the same three with Svix's `svix-` prefix. It never mixes the two sets.
+- Give the secret exactly as the sender shows it. `whsec_` is removed and the
+  rest is base64-decoded; a secret that is not base64 is a config error.
+- The signed message id becomes the delivery id unless `delivery_id` is set.
+  An id with a `.` is refused: `.` separates the signed parts, so such an id
+  would make it unclear what was signed.
+- Only symmetric `v1` signatures are checked. A sender that signs only with
+  asymmetric keys (`whpk_`, `v1a`, `v2a`) cannot be used yet.
+
+#### Stripe
+
+- Use the endpoint's signing secret as it is, including `whsec_`.
+- Only `v1` signatures count. `v0`, which Stripe adds in sandboxes, and the
+  unsigned debugging entries are ignored.
+
+#### Token sources
+
+Some senders cannot sign and only repeat a fixed secret in a header.
+`scheme: token` accepts those, and it is much weaker than a signature:
+
+- **The token does not cover the body.** Someone who can change the request
+  on its way is not detected.
+- **Replays with a changed body are not caught.** Only an identical body, or
+  a known delivery id, is recognised as a duplicate.
+- **Anyone who sees one request has the token** and can send any event.
+
+So the envelope says `"verified": false` and `"auth": "token"`, and policy
+rules see the same in `source.verified` and `source.auth`. A rule that needs
+`source.verified` does not match these events. `gate validate` and the
+start-up log warn about each token source. Use a signing scheme if the sender
+has one; otherwise require HTTPS, use a long random token
+(`openssl rand -hex 32`), and set `allow_ips` if the sender publishes its
+addresses.
+
+```yaml
+  - id: telegram
+    kind: generic
+    secret_env: TELEGRAM_WEBHOOK_TOKEN
+    signature: {scheme: token, header: X-Telegram-Bot-Api-Secret-Token}
+    delivery_id: {path: update_id}
+```
+
+For a bearer token use `header: Authorization` and `prefix: "Bearer "`.
+
+#### Limits on signature headers
+
+For every scheme, a header with more than 16 signatures is refused. The
+presets are stricter than `hmac`: they also refuse a signature header over
+8 KiB, an authentication header sent twice, and any timestamp that is not
+plain Unix seconds.
+
+#### Settings for common providers
+
+Add these lines to a source with `kind: generic` and a `secret_env`. They come
+from the provider's documentation, linked in the first column (read in
+December 2026), and have not been tried against the live services. Fields not
+listed under `fields` arrive as untrusted text with an unknown author, so map
+the ones your policy or agent relies on.
+
+<!-- provider-table -->
+| Provider | `signature` | `event_type` | `delivery_id` |
+|---|---|---|---|
+| [OpenAI](https://platform.openai.com/docs/guides/webhooks) | `signature: {scheme: standard-webhooks}` | `event_type: {path: type}` | signed id |
+| [GitLab](https://docs.gitlab.com/user/project/integrations/webhooks/), signing token (19.0 or later) | `signature: {scheme: standard-webhooks}` | `event_type: {path: object_kind}` | signed id |
+| [GitLab](https://docs.gitlab.com/user/project/integrations/webhooks/), secret token (weaker) | `signature: {scheme: token, header: X-Gitlab-Token}` | `event_type: {path: object_kind}` | `delivery_id: {header: Idempotency-Key}` |
+| [Svix](https://docs.svix.com/receiving/verifying-payloads/how-manual) senders | `signature: {scheme: standard-webhooks}` | depends on the sender | signed id |
+| [Stripe](https://docs.stripe.com/webhooks) | `signature: {scheme: stripe}` | `event_type: {path: type}` | `delivery_id: {path: id}` |
+| [Linear](https://linear.app/developers/webhooks) | `signature: {header: Linear-Signature}` | `event_type: {header: Linear-Event}` | `delivery_id: {header: Linear-Delivery}` |
+| [Sentry](https://docs.sentry.io/organization/integrations/integration-platform/webhooks/) | `signature: {header: Sentry-Hook-Signature}` | `event_type: {header: Sentry-Hook-Resource}` | `delivery_id: {header: Request-ID}` |
+| [PagerDuty](https://docs.pagerduty.com/developer/verifying-webhook-signatures) v3 | `signature: {header: X-PagerDuty-Signature, prefix: "v1="}` | `event_type: {path: event.event_type}` | `delivery_id: {path: event.id}` |
+| [Zendesk](https://developer.zendesk.com/documentation/webhooks/verifying/) | `signature: {header: X-Zendesk-Webhook-Signature, encoding: base64, timestamp_header: X-Zendesk-Webhook-Signature-Timestamp, signed_payload: "{timestamp}{body}"}` | depends on the body you define | `delivery_id: {header: X-Zendesk-Webhook-Invocation-Id}` |
+| [Jira Cloud](https://developer.atlassian.com/cloud/jira/platform/webhooks/) | `signature: {header: X-Hub-Signature, prefix: "sha256="}` | `event_type: {path: webhookEvent}` | `delivery_id: {header: X-Atlassian-Webhook-Identifier}` |
+| [Shopify](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries), classic webhooks | `signature: {header: X-Shopify-Hmac-Sha256, encoding: base64}` | `event_type: {header: X-Shopify-Topic}` | `delivery_id: {header: X-Shopify-Webhook-Id}` |
+| [Typeform](https://www.typeform.com/developers/webhooks/secure-your-webhooks/) | `signature: {header: Typeform-Signature, prefix: "sha256=", encoding: base64}` | `event_type: {path: event_type}` | `delivery_id: {path: event_id}` |
+| [Telegram](https://core.telegram.org/bots/api#setwebhook) (weaker) | `signature: {scheme: token, header: X-Telegram-Bot-Api-Secret-Token}` | none | `delivery_id: {path: update_id}` |
+<!-- /provider-table -->
+
+Linear and Sentry send a timestamp header, but it is not part of what they
+sign, so the gate cannot use it to reject old requests; replays are caught
+by `storage.dedupe_window` only. The same holds for every row without a
+signed timestamp (PagerDuty, Jira,
+Shopify, Typeform and the token sources).
 
 ## detectors
 
@@ -215,10 +448,10 @@ Variables available in `when`:
 
 | Variable | Type | |
 |---|---|---|
-| `source` | map | `id`, `kind`, `verified`, `delivery_id` |
+| `source` | map | `id`, `kind`, `verified`, `auth`, `delivery_id`. `verified` is true only when a signature over the body matched. `auth` is `"token"` for [token sources](#token-sources) and `""` for all others |
 | `event.type` | string | e.g. `issues.opened`, `push` |
 | `event.structural` | map | Provider-generated values by path, e.g. `event.structural["repository.full_name"]` |
-| `sender` | string | `event.structural["sender.login"]`, or `""` |
+| `sender` | string | `event.structural["sender.login"]` (GitHub), or `""` |
 | `fields` | list | Each: `name`, `pattern` (name with `[*]`), `author`, `trust`, `text`, `truncated`, `modifications` (map kind → count) |
 | `min_trust` | string | Lowest trust among fields; `unknown` when there are none, so events without authored text (stars, forks, unknown event types) never pass a trust rule |
 | `has_untrusted` | bool | Any authored fields at all |
