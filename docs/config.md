@@ -987,6 +987,110 @@ The history lives in the same SQLite file as the rest of the gate's state
 enabled; setting `enabled: false` deletes it at the next start. Rejected
 requests are recorded without their body, whatever `store_content` says.
 
+## Testing a config
+
+`gate test --cases` runs a file of payloads through the gate and checks the
+decision each one gets. Run it in CI, and a change to the policy, the trust or
+the sanitizer, or a gate upgrade, cannot alter one of those decisions
+unnoticed.
+
+```sh
+gate test --config gate.yaml --cases gate-tests.yaml
+```
+
+```yaml
+cases:
+  - name: hidden comment is held       # required, unique
+    source: github                     # a source id from the config
+    event: issues                      # github sources only: X-GitHub-Event
+    payload: payloads/hidden.json      # a file with the request body
+    expect:
+      action: quarantine
+      rule: hidden-content
+      modifications: [html_comments_removed]
+  - name: urgent tickets go to triage
+    source: helpdesk
+    headers: {X-Event-Type: ticket.created}   # or the name of a headers file
+    json: '{"id": 7, "priority": "urgent"}'   # the body itself, instead of payload
+    expect:
+      action: deliver
+      destination: triage
+```
+
+`expect` needs at least one of these:
+
+| Key | Passes when |
+|---|---|
+| `action` | It is `deliver`, `drop`, `quarantine`, `rejected` (refused before the policy) or `handshake`. |
+| `rule` | This rule decided. `default` when none matched, `detector-error` when a detector with `on_error: quarantine` failed. |
+| `destination` | The event is delivered there: a name from `destinations`, or `default`. |
+| `min_trust` | This is exactly the lowest trust among the fields. |
+| `redacted` | Exactly these fields were redacted. `[]` means none. |
+| `modifications` | Exactly these kinds of change were made, in all fields and structural values together. `[]` means none. |
+| `trust` | Each field named here has this trust, e.g. `{issue.title: external}`. Other fields are not checked. |
+
+Files are relative to the cases file and must be inside its folder. Unknown
+keys, keys without a value, missing files and a file without cases are errors,
+all reported at once, and then no case runs.
+
+The exit status is 0 when every case passed, 3 when at least one failed, 1 when
+nothing was tested because of an error, and 2 for wrong usage. `--json` prints
+the results as JSON.
+
+What a run does and does not do:
+
+- **Nothing is stored, delivered or written to the audit log**, as with every
+  `gate test`.
+- **Signatures are not checked.** Every request counts as correctly signed, so
+  `source.verified` is true, even for a source with `insecure_allow_unsigned`,
+  where it is false in a running gate. Token sources keep `verified: false`.
+  `allow_ips`, rate limits and duplicates are not tested either.
+- **Configured detectors are called**, over the network or as a command, with
+  the cleaned text of each payload. Where one cannot be reached it fails, its
+  `on_error` applies, and the case is marked `detectors failed`. To test
+  without them, use a config that leaves them and the rules about them out.
+- **The secrets the config names must be set**, as for `gate validate`. They
+  sign and check nothing here, so in CI use any made-up value, never the real
+  one. Values still have to pass the config's own checks: a `standard-webhooks`
+  secret is `whsec_` and base64, an alert's `url_env` is a URL, and a `json`
+  alert needs a different secret from the destinations. A `*_file` must exist.
+
+In GitHub Actions:
+
+```yaml
+name: gate-config
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:   # made-up values, one for each secret_env in the config
+      GITHUB_WEBHOOK_SECRET: unused
+      GATE_DELIVERY_SECRET: unused
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      # The commit of the gate you run. --cases is newer than v0.1.0.
+      - run: go install github.com/armanfatemi/inbound-gate/cmd/gate@FULL_COMMIT_SHA
+      - run: gate test --config gate.yaml --cases gate-tests.yaml
+```
+
+A config can name commands to run as detectors, so do not test one from a pull
+request in a job that has secrets or a token that can write.
+
+Passing cases show that these payloads get these decisions. They do not show
+that the gate stops prompt injection.
+
+[`examples/github-issue-agent/gate-tests.yaml`](../examples/github-issue-agent/gate-tests.yaml)
+is a complete file.
+
 ## Reloading
 
 A running gate can load its config again without a restart, so it misses no

@@ -161,7 +161,11 @@ source.
 - **Audit log** of every decision as JSON lines, without payload text by
   default, plus Prometheus metrics.
 - **Deterministic**: the same payload and config always give the same
-  decision. `gate test --expect` makes policy changes testable in CI.
+  decision, as long as any detectors do.
+- **Tests for your config**: list payloads and the decisions they must get in a
+  file, and `gate test --cases` fails in CI when a change to the policy, the
+  trust or the sanitizer, or a gate upgrade, alters one. See
+  [config.md](docs/config.md#testing-a-config).
 
 ## Documentation
 
@@ -187,7 +191,7 @@ source.
 |---|---|
 | `gate serve` | Run the gate. |
 | `gate validate` | Check a config and print its routes and rules. |
-| `gate test` | Run a payload through the gate without side effects. |
+| `gate test` | Run one payload, or a file of test cases, through the gate without storing or delivering anything. |
 | `gate check` | Decide on the event of a GitHub Actions run, without a server. |
 | `gate quarantine list\|show\|release\|drop` | Work with held events, by id or by filter. |
 | `gate send` | Sign a payload as a source would and post it, for local testing. |

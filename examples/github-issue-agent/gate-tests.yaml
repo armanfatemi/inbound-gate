@@ -1,0 +1,60 @@
+# Decisions this config must keep making. From the repository root:
+#
+#   export GITHUB_WEBHOOK_SECRET=unused GATE_DELIVERY_SECRET=unused
+#   bin/gate test --config examples/github-issue-agent/gate.yaml \
+#     --cases examples/github-issue-agent/gate-tests.yaml
+#
+# The format is described in docs/config.md, under "Testing a config".
+cases:
+  - name: a maintainer's issue is delivered
+    source: github
+    event: issues
+    payload: payloads/issue-from-maintainer.json
+    expect:
+      action: deliver
+      rule: maintainers
+      destination: default
+      min_trust: owner
+      modifications: []       # none at all
+
+  - name: an outsider's issue is delivered, labelled external
+    source: github
+    event: issues
+    payload: payloads/issue-from-outsider.json
+    expect:
+      action: deliver
+      rule: outside-issues
+      redacted: []
+      trust:
+        issue.title: external
+        issue.body: external
+
+  - name: an HTML comment is removed and the issue held
+    source: github
+    event: issues
+    payload: payloads/issue-hidden-comment.json
+    expect:
+      action: quarantine
+      rule: hidden-content
+      modifications: [html_comments_removed]
+
+  - name: a ping is dropped
+    source: github
+    event: ping
+    json: '{"zen": "Design for failure.", "hook_id": 1}'
+    expect:
+      action: drop
+
+  - name: an event no rule names is held
+    source: github
+    event: issues
+    json: |
+      {
+        "action": "edited",
+        "issue": {"number": 7, "title": "New title", "user": {"login": "newcomer"}, "author_association": "NONE"},
+        "repository": {"full_name": "acme/app"},
+        "sender": {"login": "newcomer"}
+      }
+    expect:
+      action: quarantine
+      rule: default
