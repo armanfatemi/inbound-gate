@@ -33,9 +33,9 @@ services:
       options: {max-size: 10m, max-file: "5"}
 
   gate:
-    # 0.1.0 runs this config but cannot reload it. For newer features, build
+    # 0.1.1 runs this config but cannot reload it. For newer features, build
     # from main and set GATE_IMAGE to the tag you gave it.
-    image: ${GATE_IMAGE:-ghcr.io/armanfatemi/inbound-gate:0.1.0}
+    image: ${GATE_IMAGE:-ghcr.io/armanfatemi/inbound-gate:0.1.1}
     restart: unless-stopped
     # No ports: neither listener is published on the host.
     volumes:

@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a `vX.Y.Z` tag on `main`. Pushing the tag runs
+A release is a `vX.Y.Z` tag on `main`, except for [security patches](#security-patches). Pushing the tag runs
 [`.github/workflows/release.yml`](../.github/workflows/release.yml), which:
 
 1. runs the tests and the attack corpus at the tag;
@@ -33,6 +33,13 @@ A release is a `vX.Y.Z` tag on `main`. Pushing the tag runs
 
 Published tags cannot be moved or deleted (a repository rule protects `v*`).
 To fix a bad release, publish a new patch version.
+
+## Security patches
+
+A patch release holds only the fixes, not what is new on `main`. Build it on a
+branch from the last release tag, which stays local until the release, and tag
+that branch. Keep the advisory a draft until the release is out. Then merge the
+same fixes into `main` and publish the advisory.
 
 ## Rebuilding a release
 

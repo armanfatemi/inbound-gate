@@ -21,7 +21,7 @@ No Go? Put the released binary in `bin/` instead of running `make build`
 [latest release](https://github.com/armanfatemi/inbound-gate/releases/latest)):
 
 ```sh
-v=0.1.0
+v=0.1.1
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 mkdir -p bin
@@ -179,9 +179,9 @@ the Python agent. On its own, the image needs only a config file and the
 secrets:
 
 ```sh
-docker run --rm ghcr.io/armanfatemi/inbound-gate:0.1.0 init > gate.yaml
+docker run --rm ghcr.io/armanfatemi/inbound-gate:0.1.1 init > gate.yaml
 docker run -p 8080:8080 -v $PWD/gate.yaml:/etc/gate/gate.yaml:ro -v gate-data:/var/lib/gate \
-  -e GITHUB_WEBHOOK_SECRET -e GATE_DELIVERY_SECRET ghcr.io/armanfatemi/inbound-gate:0.1.0
+  -e GITHUB_WEBHOOK_SECRET -e GATE_DELIVERY_SECRET ghcr.io/armanfatemi/inbound-gate:0.1.1
 ```
 
 In `gate.yaml`, set `deliver.url` to an address your agent is reachable at

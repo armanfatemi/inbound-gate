@@ -343,6 +343,8 @@ func TestLargeAdversarialInputIsFast(t *testing.T) {
 		"nested hidden":   `<div hidden><div>`,
 		"role tokens":     `<|a|`,
 		"links":           `[a](b "c") `,
+		"open titles":     `[a](b (`,
+		"open dests":      `[a](<`,
 		"ref defs":        "[x]: y\n",
 		"invisible chars": "a\u200B",
 	}
