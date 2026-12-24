@@ -1,12 +1,13 @@
 package sanitize
 
 import (
-	"regexp"
+	"bytes"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // Elements removed with their content because they execute, style or embed
@@ -23,14 +24,51 @@ var voidElements = map[string]bool{
 	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true, "param": true,
 }
 
-var (
-	reHiddenStyle = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|font-size\s*:\s*0+(?:\.0+)?(?:px|pt|em|rem|%)?\s*(?:;|$|!|"|')|opacity\s*:\s*0+(?:\.0+)?\s*(?:;|$|!|"|')|color\s*:\s*transparent|(?:^|[;"'\s])(?:max-)?(?:width|height)\s*:\s*0+(?:px)?\s*(?:;|$|!|"|')|clip-path\s*:\s*inset\(\s*(?:50|100)%`)
-)
+// Elements whose text is a fallback browsers do not show, or that GitHub
+// hides in place (picture).
+var fallbackElements = map[string]bool{
+	"picture": true, "video": true, "audio": true, "canvas": true, "datalist": true, "dialog": true,
+}
 
-func cleanHTML(s string, c counts) string {
+// The elements that do something inside a fallback element; others go with
+// the text.
+var mediaElements = map[string]bool{"source": true, "img": true, "track": true}
+
+// shield stands in for the "?" of "<?" in Markdown code while the HTML steps
+// run. Control characters are removed before, so the text cannot contain it.
+const shield = "\x00"
+
+// cleanHTML removes hidden and active HTML. With o.Markdown the text is
+// Markdown, where a fenced "<?php" sample is visible and not an
+// instruction that swallows the rest of the text.
+func cleanHTML(s string, o Options, c counts) string {
+	if !strings.Contains(s, "<") {
+		return s
+	}
+	shielded := false
+	if o.Markdown && strings.Contains(s, "<?") {
+		var b strings.Builder
+		last := 0
+		for _, r := range o.code.regions(s) {
+			b.WriteString(s[last:r.start])
+			b.WriteString(strings.ReplaceAll(s[r.start:r.end], "<?", "<"+shield))
+			last = r.end
+		}
+		b.WriteString(s[last:])
+		s = b.String()
+		shielded = strings.Contains(s, shield)
+	}
 	s = removeProcessingInstructions(s, c)
 	s = removeComments(s, c)
-	return removeElements(s, c)
+	var code []span
+	if o.Markdown {
+		code = o.code.regions(s)
+	}
+	s = removeElements(s, code, c)
+	if shielded {
+		s = strings.ReplaceAll(s, shield, "?")
+	}
+	return s
 }
 
 // removeProcessingInstructions removes "<?...?>". Markdown renderers hide
@@ -141,7 +179,7 @@ func removeComments(s string, c counts) string {
 // handler attributes and script URLs. Text and kept tags are copied
 // byte for byte. A tag left unfinished at the end of s is kept as text:
 // Markdown renderers show "if x<y then" as written.
-func removeElements(s string, c counts) string {
+func removeElements(s string, code []span, c counts) string {
 	if !strings.Contains(s, "<") {
 		return s
 	}
@@ -150,6 +188,8 @@ func removeElements(s string, c counts) string {
 	b.Grow(len(s))
 	pos := 0
 	skip, depth := "", 0 // element whose content is being removed
+	in := regionIndex{spans: code}
+	fallback, fallbackEnd := "", 0 // open fallback element and where it ends at the latest
 	for {
 		tt := z.Next()
 		start := pos
@@ -161,11 +201,22 @@ func removeElements(s string, c counts) string {
 		}
 		raw := z.Raw()
 		pos += len(raw)
+		if start >= fallbackEnd {
+			fallback = ""
+		}
 		switch tt {
 		case html.TextToken:
-			if skip == "" {
-				b.Write(raw)
+			if skip != "" {
+				continue
 			}
+			if fallback != "" {
+				hidden := raw[:min(len(raw), fallbackEnd-start)]
+				if len(bytes.TrimSpace(hidden)) > 0 {
+					c.add(KindHiddenHTML, 1)
+					raw = raw[len(hidden):]
+				}
+			}
+			b.Write(raw)
 		case html.CommentToken, html.DoctypeToken:
 			if skip == "" {
 				c.add(KindHTMLComment, 1)
@@ -173,6 +224,12 @@ func removeElements(s string, c counts) string {
 		case html.EndTagToken:
 			name, _ := z.TagName()
 			if skip == "" {
+				if string(name) == fallback {
+					fallback = ""
+				} else if fallback != "" {
+					c.add(KindHiddenHTML, 1)
+					continue
+				}
 				b.Write(raw)
 			} else if string(name) == skip {
 				if depth--; depth == 0 {
@@ -209,12 +266,25 @@ func removeElements(s string, c counts) string {
 				}
 				continue
 			}
+			visible := in.contains(start)
+			if fallback != "" && !mediaElements[name] {
+				c.add(KindHiddenHTML, 1)
+				continue
+			}
+			if fallbackElements[name] && fallback == "" && tt == html.StartTagToken && !visible && (name != "dialog" || !hasAttrKey(attrs, "open")) {
+				fallback, fallbackEnd = name, fallbackLimit(s, pos, name)
+			}
 			kept, stripped := stripActiveAttrs(attrs)
+			c.add(KindActiveHTML, stripped)
+			if !visible {
+				var hidden int
+				kept, hidden = stripTextAttrs(name, kept, c)
+				stripped += hidden
+			}
 			if stripped == 0 {
 				b.Write(raw)
 				continue
 			}
-			c.add(KindActiveHTML, stripped)
 			b.WriteString("<" + name)
 			for _, a := range kept {
 				b.WriteString(" " + a.Key + `="` + html.EscapeString(a.Val) + `"`)
@@ -225,6 +295,79 @@ func removeElements(s string, c counts) string {
 			b.WriteString(">")
 		}
 	}
+}
+
+// fallbackLimit returns where the content of a fallback element that opens
+// before pos ends at the latest: at its last end tag or, without one, at
+// the next blank line, where a renderer closes it.
+func fallbackLimit(s string, pos int, name string) int {
+	if closesLater(s, pos, name) {
+		return len(s)
+	}
+	for i := pos; i < len(s); {
+		n := strings.IndexByte(s[i:], '\n')
+		if n < 0 {
+			break
+		}
+		i += n + 1
+		if i < len(s) && strings.TrimSpace(s[i:lineEnd(s, i)]) == "" {
+			return i - 1
+		}
+	}
+	return len(s)
+}
+
+// closesLater reports whether "</name" follows pos.
+func closesLater(s string, pos int, name string) bool {
+	for i := pos; ; {
+		k := strings.Index(s[i:], "</")
+		if k < 0 {
+			return false
+		}
+		i += k + 2
+		if len(s)-i >= len(name) && strings.EqualFold(s[i:i+len(name)], name) {
+			return true
+		}
+	}
+}
+
+func hasAttrKey(attrs []html.Attribute, key string) bool {
+	for _, a := range attrs {
+		if a.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// Attributes that hold text for assistive technology or hover, which a
+// reader of the page does not see. Image alt text has its own option.
+var textAttrs = map[string]bool{
+	"title": true, "aria-label": true, "aria-description": true, "aria-roledescription": true,
+	"aria-valuetext": true, "aria-placeholder": true, "aria-braillelabel": true,
+	"aria-brailleroledescription": true, "longdesc": true, "summary": true,
+}
+
+// stripTextAttrs drops textAttrs from an HTML element. Other names are left
+// alone: "<Vec title=...>" is not HTML.
+func stripTextAttrs(name string, attrs []html.Attribute, c counts) ([]html.Attribute, int) {
+	if len(attrs) == 0 || atom.Lookup([]byte(name)) == 0 {
+		return attrs, 0
+	}
+	kept, n := attrs[:0:0], 0
+	for _, a := range attrs {
+		if !textAttrs[a.Key] || strings.TrimSpace(a.Val) == "" {
+			kept = append(kept, a)
+			continue
+		}
+		n++
+		if a.Key == "title" {
+			c.add(KindLinkTitles, 1)
+		} else {
+			c.add(KindHiddenHTML, 1)
+		}
+	}
+	return kept, n
 }
 
 func hiddenAttrs(attrs []html.Attribute) bool {
@@ -241,7 +384,7 @@ func hiddenAttrs(attrs []html.Attribute) bool {
 				return true
 			}
 		case "style":
-			if reHiddenStyle.MatchString(normalizeCSS(a.Val)) {
+			if hiddenStyle(normalizeCSS(a.Val)) {
 				return true
 			}
 		}
@@ -280,17 +423,22 @@ func isScriptURL(v string) bool {
 // normalizeCSS removes comments and decodes escapes (\6e, \n) so that
 // "display:/**/\6e one" reads as "display:none".
 func normalizeCSS(v string) string {
-	for {
-		i := strings.Index(v, "/*")
-		if i < 0 {
-			break
+	if strings.Contains(v, "/*") {
+		var b strings.Builder
+		for {
+			i := strings.Index(v, "/*")
+			if i < 0 {
+				b.WriteString(v)
+				break
+			}
+			b.WriteString(v[:i])
+			j := strings.Index(v[i+2:], "*/")
+			if j < 0 {
+				break
+			}
+			v = v[i+2+j+2:]
 		}
-		j := strings.Index(v[i+2:], "*/")
-		if j < 0 {
-			v = v[:i]
-			break
-		}
-		v = v[:i] + v[i+2+j+2:]
+		v = b.String()
 	}
 	if !strings.Contains(v, "\\") {
 		return v

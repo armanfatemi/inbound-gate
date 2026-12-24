@@ -191,7 +191,7 @@ func TestHiddenKind(t *testing.T) {
 	if !HiddenKind("html_comments_removed") || !HiddenKind("invisible_chars_removed") {
 		t.Fatal("hidden kinds not recognised")
 	}
-	if HiddenKind("unicode_normalized") || HiddenKind("truncated") || HiddenKind("links_defanged") {
+	if HiddenKind("unicode_normalized") || HiddenKind("truncated") || HiddenKind("links_defanged") || HiddenKind("unrendered_text_found") || HiddenKind("link_text_mismatch_found") {
 		t.Fatal("visible changes are not hidden content")
 	}
 }
