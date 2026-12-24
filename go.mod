@@ -3,7 +3,7 @@ module github.com/armanfatemi/inbound-gate
 go 1.26.0
 
 require (
-	cel.dev/cel-go v0.33.4
+	cel.dev/cel-go v0.33.5
 	github.com/prometheus/client_golang v1.25.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/net v0.65.0
